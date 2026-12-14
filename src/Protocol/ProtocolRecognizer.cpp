@@ -110,7 +110,8 @@ void cMultiVersionProtocol::HandleIncomingDataInRecognitionStage(cClientHandle &
 		!m_Buffer.ReadVarInt(PacketLen) ||
 
 		// If not enough bytes for the packet, keep waiting
-		// (More of a sanity check to make sure no one tries anything funny, since ReadXXX can wait for data themselves)
+		// (Only an optimisation for reading the network stream, haxors can write anything to this field.
+		// Subsequent ReadXXX will need to check the buffer for themselves, but they can kick on any failure.)
 		!m_Buffer.CanReadBytes(PacketLen)
 	)
 	{
@@ -312,7 +313,7 @@ std::unique_ptr<cProtocol> cMultiVersionProtocol::TryRecognizeLengthedProtocol(c
 		{
 			case 1:  return cProtocol::State::Status;
 			case 2:  return cProtocol::State::Login;
-			case 3:  return cProtocol::State::Game;
+			// case 3:  return cProtocol::State::Transfer;
 			default: throw TriedToJoinWithUnsupportedProtocolException("Your client isn't supported.\nTry connecting with Minecraft " MCS_CLIENT_VERSIONS);
 		}
 	}();
