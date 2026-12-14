@@ -3835,15 +3835,18 @@ void cProtocol_1_8_0::AddReceivedData(cByteBuffer & a_Buffer, const ContiguousBy
 	for (;;)
 	{
 		UInt32 PacketLen;
-		if (!a_Buffer.ReadVarInt(PacketLen))
-		{
+
+		// Protocol 1.8+ is a lengthed protocol but we can't trust the length for anything other than
+		// a free space check to make the network stream parsing more efficient. Each read (bytewise or
+		// through cByteBuffer) will individually check if there's enough available data in the buffer.
+		if (
 			// Not enough data
-			a_Buffer.ResetRead();
-			break;
-		}
-		if (!a_Buffer.CanReadBytes(PacketLen))
+			!a_Buffer.ReadVarInt(PacketLen) ||
+
+			// The full packet hasn't been received yet (length is client-indicated)
+			!a_Buffer.CanReadBytes(PacketLen)
+		)
 		{
-			// The full packet hasn't been received yet
 			a_Buffer.ResetRead();
 			break;
 		}
@@ -3856,12 +3859,18 @@ void cProtocol_1_8_0::AddReceivedData(cByteBuffer & a_Buffer, const ContiguousBy
 			UInt32 UncompressedSize;
 			if (!a_Buffer.ReadVarInt(UncompressedSize))
 			{
-				m_Client->Kick("Compression packet incomplete");
+				m_Client->Kick("Compression packet incomplete - hacked client?");
 				return;
 			}
 
 			NumBytesRead -= static_cast<UInt32>(a_Buffer.GetReadableSpace());  // How many bytes has the UncompressedSize taken up?
-			ASSERT(PacketLen > NumBytesRead);
+
+			if (PacketLen <= NumBytesRead)
+			{
+				m_Client->Kick("Compression packet incomplete - hacked client?");
+				return;
+			}
+
 			PacketLen -= NumBytesRead;
 
 			if (UncompressedSize > 0)
