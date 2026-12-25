@@ -24,8 +24,8 @@ public:
 	cTwoHeights(int a_Seed, cBiomeGen & a_BiomeGen):
 		m_Seed(a_Seed),
 		m_Choice(a_Seed),
-		m_HeightA(a_Seed + 1, a_BiomeGen),
-		m_HeightB(a_Seed + 2, a_BiomeGen)
+		m_HeightA(static_cast<int>(static_cast<UInt32>(a_Seed) + 1U), a_BiomeGen),
+		m_HeightB(static_cast<int>(static_cast<UInt32>(a_Seed) + 2U), a_BiomeGen)
 	{
 	}
 

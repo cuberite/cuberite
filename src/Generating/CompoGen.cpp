@@ -215,8 +215,8 @@ void cCompoGenClassic::InitializeCompoGen(cIniFile & a_IniFile)
 // cCompoGenNether:
 
 cCompoGenNether::cCompoGenNether(int a_Seed) :
-	m_Noise1(a_Seed + 10),
-	m_Noise2(a_Seed * a_Seed * 10 + a_Seed * 1000 + 6000),
+	m_Noise1(static_cast<int>(static_cast<UInt32>(a_Seed) + 10U)),
+	m_Noise2(static_cast<int>(static_cast<UInt32>(a_Seed) * static_cast<UInt32>(a_Seed) * 10U + static_cast<UInt32>(a_Seed) * 1000U + 6000U)),
 	m_MaxThreshold(25000)
 {
 }
@@ -246,11 +246,12 @@ void cCompoGenNether::ComposeTerrain(cChunkDesc & a_ChunkDesc, const cChunkDesc:
 	// Interpolate the lowest floor:
 	for (int z = 0; z <= 16 / INTERPOL_Z; z++) for (int x = 0; x <= 16 / INTERPOL_X; x++)
 	{
-		// We need to store the intermediate result in a volatile variable, otherwise gcc -O2 optimizes
-		// through the undefined behavior in cNoise and produces different data than the other platforms / build types (#4384)
-		volatile int intermediate =
-			m_Noise1.IntNoise3DInt(BaseX + INTERPOL_X * x, 0, BaseZ + INTERPOL_Z * z) *
-			m_Noise2.IntNoise3DInt(BaseX + INTERPOL_X * x, 0, BaseZ + INTERPOL_Z * z);
+		// Perform the 32-bit wraparound multiply in unsigned arithmetic so terrain stays identical
+		// across compilers and optimization levels without signed-integer-overflow UB (#4384):
+		const int intermediate = static_cast<int>(
+			static_cast<UInt32>(m_Noise1.IntNoise3DInt(BaseX + INTERPOL_X * x, 0, BaseZ + INTERPOL_Z * z)) *
+			static_cast<UInt32>(m_Noise2.IntNoise3DInt(BaseX + INTERPOL_X * x, 0, BaseZ + INTERPOL_Z * z))
+		);
 		FloorLo[INTERPOL_X * x + 17 * INTERPOL_Z * z] = intermediate / 256;
 	}  // for x, z - FloorLo[]
 	LinearUpscale2DArrayInPlace<17, 17, INTERPOL_X, INTERPOL_Z>(FloorLo);
@@ -261,11 +262,12 @@ void cCompoGenNether::ComposeTerrain(cChunkDesc & a_ChunkDesc, const cChunkDesc:
 		// First update the high floor:
 		for (int z = 0; z <= 16 / INTERPOL_Z; z++) for (int x = 0; x <= 16 / INTERPOL_X; x++)
 		{
-			// We need to store the intermediate result in a volatile variable, otherwise gcc -O2 optimizes
-			// through the undefined behavior in cNoise and produces different data than the other platforms / build types (#4384)
-			volatile int intermediate =
-				m_Noise1.IntNoise3DInt(BaseX + INTERPOL_X * x, Segment + SEGMENT_HEIGHT, BaseZ + INTERPOL_Z * z) *
-				m_Noise2.IntNoise3DInt(BaseX + INTERPOL_Z * x, Segment + SEGMENT_HEIGHT, BaseZ + INTERPOL_Z * z);
+			// Perform the 32-bit wraparound multiply in unsigned arithmetic so terrain stays identical
+			// across compilers and optimization levels without signed-integer-overflow UB (#4384):
+			const int intermediate = static_cast<int>(
+				static_cast<UInt32>(m_Noise1.IntNoise3DInt(BaseX + INTERPOL_X * x, Segment + SEGMENT_HEIGHT, BaseZ + INTERPOL_Z * z)) *
+				static_cast<UInt32>(m_Noise2.IntNoise3DInt(BaseX + INTERPOL_Z * x, Segment + SEGMENT_HEIGHT, BaseZ + INTERPOL_Z * z))
+			);
 			FloorHi[INTERPOL_X * x + 17 * INTERPOL_Z * z] = intermediate / 256;
 		}  // for x, z - FloorLo[]
 		LinearUpscale2DArrayInPlace<17, 17, INTERPOL_X, INTERPOL_Z>(FloorHi);

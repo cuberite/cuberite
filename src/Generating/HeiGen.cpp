@@ -13,6 +13,16 @@
 #include "ProtIntGen.h"
 
 
+namespace
+{
+	/** Adds a seed offset with well-defined two's-complement wraparound for arbitrary world seeds. */
+	inline int SeedOffset(int a_Seed, int a_Offset)
+	{
+		return static_cast<int>(static_cast<UInt32>(static_cast<UInt64>(static_cast<UInt32>(a_Seed)) + static_cast<UInt64>(static_cast<UInt32>(a_Offset))));
+	}
+}
+
+
 
 
 
@@ -28,29 +38,29 @@ public:
 	{
 		m_Gen =
 			std::make_shared<cProtIntGenWeightAvg<16, 1, 0>>(
-			std::make_shared<cProtIntGenSmooth>             (a_Seed + 1,
-			std::make_shared<cProtIntGenZoom>               (a_Seed + 2,
-			std::make_shared<cProtIntGenSmooth>             (a_Seed + 3,
-			std::make_shared<cProtIntGenZoom>               (a_Seed + 4,
-			std::make_shared<cProtIntGenAddRnd>             (a_Seed + 5, 1,
-			std::make_shared<cProtIntGenSmooth>             (a_Seed + 6,
-			std::make_shared<cProtIntGenZoom>               (a_Seed + 7,
-			std::make_shared<cProtIntGenRndBetween>         (a_Seed + 8, 60,
-			std::make_shared<cProtIntGenAddRnd>             (a_Seed + 9, 1,
-			std::make_shared<cProtIntGenSmooth>             (a_Seed + 1,
-			std::make_shared<cProtIntGenZoom>               (a_Seed + 2,
-			std::make_shared<cProtIntGenRndBetween>         (a_Seed + 3, 60,
-			std::make_shared<cProtIntGenSmooth>             (a_Seed + 4,
-			std::make_shared<cProtIntGenZoom>               (a_Seed + 5,
-			std::make_shared<cProtIntGenRndBetween>         (a_Seed + 6, 60,
-			std::make_shared<cProtIntGenRndChoice>          (a_Seed + 7, 10, 50, 50,
-			std::make_shared<cProtIntGenSmooth>             (a_Seed + 8,
-			std::make_shared<cProtIntGenZoom>               (a_Seed + 9,
-			std::make_shared<cProtIntGenRndChoice>          (a_Seed + 1, 10, 50, 50,
-			std::make_shared<cProtIntGenAddRnd>             (a_Seed + 2, 2,
-			std::make_shared<cProtIntGenZoom>               (a_Seed + 3,
-			std::make_shared<cProtIntGenZoom>               (a_Seed + 4,
-			std::make_shared<cProtIntGenChoice>             (a_Seed + 5, 10)
+			std::make_shared<cProtIntGenSmooth>             (SeedOffset(a_Seed, 1),
+			std::make_shared<cProtIntGenZoom>               (SeedOffset(a_Seed, 2),
+			std::make_shared<cProtIntGenSmooth>             (SeedOffset(a_Seed, 3),
+			std::make_shared<cProtIntGenZoom>               (SeedOffset(a_Seed, 4),
+			std::make_shared<cProtIntGenAddRnd>             (SeedOffset(a_Seed, 5), 1,
+			std::make_shared<cProtIntGenSmooth>             (SeedOffset(a_Seed, 6),
+			std::make_shared<cProtIntGenZoom>               (SeedOffset(a_Seed, 7),
+			std::make_shared<cProtIntGenRndBetween>         (SeedOffset(a_Seed, 8), 60,
+			std::make_shared<cProtIntGenAddRnd>             (SeedOffset(a_Seed, 9), 1,
+			std::make_shared<cProtIntGenSmooth>             (SeedOffset(a_Seed, 1),
+			std::make_shared<cProtIntGenZoom>               (SeedOffset(a_Seed, 2),
+			std::make_shared<cProtIntGenRndBetween>         (SeedOffset(a_Seed, 3), 60,
+			std::make_shared<cProtIntGenSmooth>             (SeedOffset(a_Seed, 4),
+			std::make_shared<cProtIntGenZoom>               (SeedOffset(a_Seed, 5),
+			std::make_shared<cProtIntGenRndBetween>         (SeedOffset(a_Seed, 6), 60,
+			std::make_shared<cProtIntGenRndChoice>          (SeedOffset(a_Seed, 7), 10, 50, 50,
+			std::make_shared<cProtIntGenSmooth>             (SeedOffset(a_Seed, 8),
+			std::make_shared<cProtIntGenZoom>               (SeedOffset(a_Seed, 9),
+			std::make_shared<cProtIntGenRndChoice>          (SeedOffset(a_Seed, 1), 10, 50, 50,
+			std::make_shared<cProtIntGenAddRnd>             (SeedOffset(a_Seed, 2), 2,
+			std::make_shared<cProtIntGenZoom>               (SeedOffset(a_Seed, 3),
+			std::make_shared<cProtIntGenZoom>               (SeedOffset(a_Seed, 4),
+			std::make_shared<cProtIntGenChoice>             (SeedOffset(a_Seed, 5), 10)
 		)))))))))))))))))))))));
 	}
 
@@ -238,7 +248,8 @@ cHeiGenMultiCache::cHeiGenMultiCache(std::unique_ptr<cTerrainHeightGen> a_HeiGen
 void cHeiGenMultiCache::GenHeightMap(cChunkCoords a_ChunkCoords, cChunkDef::HeightMap & a_HeightMap)
 {
 	// Get the subcache responsible for this chunk:
-	const size_t cacheIdx = (static_cast<size_t>(a_ChunkCoords.m_ChunkX) + m_CoeffZ * static_cast<size_t>(a_ChunkCoords.m_ChunkZ)) % m_NumSubCaches;
+	const UInt64 Hash = static_cast<UInt64>(static_cast<UInt32>(a_ChunkCoords.m_ChunkX)) + static_cast<UInt64>(m_CoeffZ) * static_cast<UInt64>(static_cast<UInt32>(a_ChunkCoords.m_ChunkZ));
+	const size_t cacheIdx = static_cast<size_t>(Hash % m_NumSubCaches);
 
 	// Ask the subcache:
 	m_SubCaches[cacheIdx]->GenHeightMap(a_ChunkCoords, a_HeightMap);
@@ -272,7 +283,8 @@ HEIGHTTYPE cHeiGenMultiCache::GetHeightAt(int a_BlockX, int a_BlockZ)
 bool cHeiGenMultiCache::GetHeightAt(int a_ChunkX, int a_ChunkZ, int a_RelX, int a_RelZ, HEIGHTTYPE & a_Height)
 {
 	// Get the subcache responsible for this chunk:
-	const size_t cacheIdx = (static_cast<size_t>(a_ChunkX) + m_CoeffZ * static_cast<size_t>(a_ChunkZ)) % m_NumSubCaches;
+	const UInt64 Hash = static_cast<UInt64>(static_cast<UInt32>(a_ChunkX)) + static_cast<UInt64>(m_CoeffZ) * static_cast<UInt64>(static_cast<UInt32>(a_ChunkZ));
+	const size_t cacheIdx = static_cast<size_t>(Hash % m_NumSubCaches);
 
 	// Ask the subcache:
 	return m_SubCaches[cacheIdx]->GetHeightAt(a_ChunkX, a_ChunkZ, a_RelX, a_RelZ, a_Height);
@@ -357,9 +369,9 @@ void cHeiGenClassic::InitializeHeightGen(cIniFile & a_IniFile)
 
 cHeiGenMountains::cHeiGenMountains(int a_Seed) :
 	m_Seed(a_Seed),
-	m_MountainNoise(a_Seed + 100),
-	m_DitchNoise(a_Seed + 200),
-	m_Perlin(a_Seed + 300)
+	m_MountainNoise(SeedOffset(a_Seed, 100)),
+	m_DitchNoise(SeedOffset(a_Seed, 200)),
+	m_Perlin(SeedOffset(a_Seed, 300))
 {
 }
 
