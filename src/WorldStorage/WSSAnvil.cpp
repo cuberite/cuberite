@@ -1,5 +1,6 @@
 #include "Globals.h"
 #include "WSSAnvil.h"
+#include "../FormalKernels.h"
 #include "NBTChunkSerializer.h"
 #include "EnchantmentSerializer.h"
 #include "NamespaceSerializer.h"
@@ -512,7 +513,7 @@ bool cWSSAnvil::LoadHeightMapFromNBT(cChunkDef::HeightMap & a_HeightMap, const c
 			const int Index = 4 * (RelX + RelZ * cChunkDef::Width);
 			const int Height = NetworkBufToHost<Int32>(HeightData + Index);
 
-			if (Height > std::numeric_limits<HEIGHTTYPE>::max())
+			if ((Height < 0) || (Height > std::numeric_limits<HEIGHTTYPE>::max()))
 			{
 				// Invalid data:
 				return false;
@@ -749,7 +750,10 @@ bool cWSSAnvil::LoadItemFromNBT(cItem & a_Item, const cParsedNBT & a_NBT, int a_
 			a_Item.m_LoreTable.clear();
 			for (int loretag = a_NBT.GetFirstChild(Lore); loretag >= 0; loretag = a_NBT.GetNextSibling(loretag))  // Loop through array of strings
 			{
-				a_Item.m_LoreTable.push_back(a_NBT.GetString(loretag));
+				if (a_NBT.GetType(loretag) == TAG_String)
+				{
+					a_Item.m_LoreTable.push_back(a_NBT.GetString(loretag));
+				}
 			}
 		}
 	}
@@ -1075,19 +1079,19 @@ OwnedBlockEntity cWSSAnvil::LoadCommandBlockFromNBT(const cParsedNBT & a_NBT, in
 	auto CmdBlock = std::make_unique<cCommandBlockEntity>(a_BlockType, a_BlockMeta, a_Pos, m_World);
 
 	int currentLine = a_NBT.FindChildByName(a_TagIdx, "Command");
-	if (currentLine >= 0)
+	if ((currentLine >= 0) && (a_NBT.GetType(currentLine) == TAG_String))
 	{
 		CmdBlock->SetCommand(a_NBT.GetString(currentLine));
 	}
 
 	currentLine = a_NBT.FindChildByName(a_TagIdx, "SuccessCount");
-	if (currentLine >= 0)
+	if ((currentLine >= 0) && (a_NBT.GetType(currentLine) == TAG_Int))
 	{
 		CmdBlock->SetResult(static_cast<NIBBLETYPE>(a_NBT.GetInt(currentLine)));
 	}
 
 	currentLine = a_NBT.FindChildByName(a_TagIdx, "LastOutput");
-	if (currentLine >= 0)
+	if ((currentLine >= 0) && (a_NBT.GetType(currentLine) == TAG_String))
 	{
 		CmdBlock->SetLastOutput(a_NBT.GetString(currentLine));
 	}
@@ -1442,13 +1446,13 @@ OwnedBlockEntity cWSSAnvil::LoadMobHeadFromNBT(const cParsedNBT & a_NBT, int a_T
 	auto MobHead = std::make_unique<cMobHeadEntity>(a_BlockType, a_BlockMeta, a_Pos, m_World);
 
 	int currentLine = a_NBT.FindChildByName(a_TagIdx, "SkullType");
-	if (currentLine >= 0)
+	if ((currentLine >= 0) && (a_NBT.GetType(currentLine) == TAG_Byte))
 	{
 		MobHead->SetType(static_cast<eMobHeadType>(a_NBT.GetByte(currentLine)));
 	}
 
 	currentLine = a_NBT.FindChildByName(a_TagIdx, "Rot");
-	if (currentLine >= 0)
+	if ((currentLine >= 0) && (a_NBT.GetType(currentLine) == TAG_Byte))
 	{
 		MobHead->SetRotation(static_cast<eMobHeadRotation>(a_NBT.GetByte(currentLine)));
 	}
@@ -1460,36 +1464,30 @@ OwnedBlockEntity cWSSAnvil::LoadMobHeadFromNBT(const cParsedNBT & a_NBT, int a_T
 		cUUID OwnerUUID;
 
 		currentLine = a_NBT.FindChildByName(ownerLine, "Id");
-		if (currentLine >= 0)
+		if ((currentLine >= 0) && (a_NBT.GetType(currentLine) == TAG_String))
 		{
 			OwnerUUID.FromString(a_NBT.GetString(currentLine));
 		}
 
 		currentLine = a_NBT.FindChildByName(ownerLine, "Name");
-		if (currentLine >= 0)
+		if ((currentLine >= 0) && (a_NBT.GetType(currentLine) == TAG_String))
 		{
 			OwnerName = a_NBT.GetString(currentLine);
 		}
 
-		int textureLine = a_NBT.GetFirstChild(  // The first texture of
-			a_NBT.FindChildByName(              // The texture list of
-				a_NBT.FindChildByName(          // The Properties compound of
-					ownerLine,                  // The Owner compound
-					"Properties"
-				),
-				"textures"
-			)
-		);
+		int propsLine = a_NBT.FindChildByName(ownerLine, "Properties");
+		int texturesList = (propsLine >= 0) ? a_NBT.FindChildByName(propsLine, "textures") : -1;
+		int textureLine = (texturesList >= 0) ? a_NBT.GetFirstChild(texturesList) : -1;
 		if (textureLine >= 0)
 		{
 			currentLine = a_NBT.FindChildByName(textureLine, "Signature");
-			if (currentLine >= 0)
+			if ((currentLine >= 0) && (a_NBT.GetType(currentLine) == TAG_String))
 			{
 				OwnerTextureSignature = a_NBT.GetString(currentLine);
 			}
 
 			currentLine = a_NBT.FindChildByName(textureLine, "Value");
-			if (currentLine >= 0)
+			if ((currentLine >= 0) && (a_NBT.GetType(currentLine) == TAG_String))
 			{
 				OwnerTexture = a_NBT.GetString(currentLine);
 			}
@@ -1515,7 +1513,7 @@ OwnedBlockEntity cWSSAnvil::LoadNoteBlockFromNBT(const cParsedNBT & a_NBT, int a
 
 	auto NoteBlock = std::make_unique<cNoteEntity>(a_BlockType, a_BlockMeta, a_Pos, m_World);
 	int note = a_NBT.FindChildByName(a_TagIdx, "note");
-	if (note >= 0)
+	if ((note >= 0) && (a_NBT.GetType(note) == TAG_Byte))
 	{
 		NoteBlock->SetNote(a_NBT.GetByte(note));
 	}
@@ -1538,25 +1536,25 @@ OwnedBlockEntity cWSSAnvil::LoadSignFromNBT(const cParsedNBT & a_NBT, int a_TagI
 	auto Sign = std::make_unique<cSignEntity>(a_BlockType, a_BlockMeta, a_Pos, m_World);
 
 	int currentLine = a_NBT.FindChildByName(a_TagIdx, "Text1");
-	if (currentLine >= 0)
+	if ((currentLine >= 0) && (a_NBT.GetType(currentLine) == TAG_String))
 	{
 		Sign->SetLine(0, DecodeSignLine(a_NBT.GetString(currentLine)));
 	}
 
 	currentLine = a_NBT.FindChildByName(a_TagIdx, "Text2");
-	if (currentLine >= 0)
+	if ((currentLine >= 0) && (a_NBT.GetType(currentLine) == TAG_String))
 	{
 		Sign->SetLine(1, DecodeSignLine(a_NBT.GetString(currentLine)));
 	}
 
 	currentLine = a_NBT.FindChildByName(a_TagIdx, "Text3");
-	if (currentLine >= 0)
+	if ((currentLine >= 0) && (a_NBT.GetType(currentLine) == TAG_String))
 	{
 		Sign->SetLine(2, DecodeSignLine(a_NBT.GetString(currentLine)));
 	}
 
 	currentLine = a_NBT.FindChildByName(a_TagIdx, "Text4");
-	if (currentLine >= 0)
+	if ((currentLine >= 0) && (a_NBT.GetType(currentLine) == TAG_String))
 	{
 		Sign->SetLine(3, DecodeSignLine(a_NBT.GetString(currentLine)));
 	}
@@ -3969,12 +3967,17 @@ bool cWSSAnvil::cMCAFile::GetChunkData(const cChunkCoords & a_Chunk, ContiguousB
 	}
 	unsigned ChunkLocation = ntohl(m_Header[LocalX + 32 * LocalZ]);
 	unsigned ChunkOffset = ChunkLocation >> 8;
-	if (ChunkOffset < 2)
+	unsigned SectorCount = ChunkLocation & 0xff;
+	if ((ChunkOffset < 2) || (SectorCount == 0))
 	{
 		return false;
 	}
 
-	m_File.Seek(static_cast<int>(ChunkOffset * 4096));
+	if (m_File.Seek(static_cast<Int64>(ChunkOffset) * 4096) < 0)
+	{
+		m_ParentSchema.ChunkLoadFailed(a_Chunk, "Cannot seek to chunk offset", {});
+		return false;
+	}
 
 	UInt32 ChunkSize = 0;
 	if (m_File.Read(&ChunkSize, 4) != 4)
@@ -3983,10 +3986,12 @@ bool cWSSAnvil::cMCAFile::GetChunkData(const cChunkCoords & a_Chunk, ContiguousB
 		return false;
 	}
 	ChunkSize = ntohl(ChunkSize);
-	if (ChunkSize < 1)
+	static constexpr UInt32 MaxAnvilChunkSize = 16 MiB;
+	const UInt64 MaxSectorPayload = static_cast<UInt64>(SectorCount) * 4096U - 4U;
+	if ((ChunkSize < 1) || (ChunkSize > MaxAnvilChunkSize) || (ChunkSize > MaxSectorPayload))
 	{
-		// Chunk size too small
-		m_ParentSchema.ChunkLoadFailed(a_Chunk, "Chunk size too small", {});
+		// Chunk size too small, exceeds sector allocation, or exceeds safe limit
+		m_ParentSchema.ChunkLoadFailed(a_Chunk, "Invalid chunk size", {});
 		return false;
 	}
 
@@ -4051,10 +4056,30 @@ bool cWSSAnvil::cMCAFile::SetChunkData(const cChunkCoords & a_Chunk, const Conti
 		LocalZ = 32 + LocalZ;
 	}
 
+	// Compute sector count and verify it fits in the 1-byte MCA header field before modifying the file
+	// (check a_Data.size() before adding header + rounding to avoid size_t wraparound):
+	size_t SectorCount = 0;
+	if (!FormalKernels::ComputeAnvilSaveSectors(a_Data.size(), SectorCount))
+	{
+		LOGWARNING("Cannot save chunk [%d, %d], the data is too large (%zu bytes, maximum is %zu bytes). Remove some entities and retry.",
+			a_Chunk.m_ChunkX, a_Chunk.m_ChunkZ, a_Data.size(), FormalKernels::MCA_MAX_SAVE_DATA_SIZE
+		);
+		return false;
+	}
+
 	unsigned ChunkSector = FindFreeLocation(LocalX, LocalZ, a_Data.size());
+	if ((ChunkSector < 2) || (ChunkSector > 0x00ffffffU))
+	{
+		LOGWARNING("Cannot save chunk [%d, %d], invalid sector offset %u in \"%s\"", a_Chunk.m_ChunkX, a_Chunk.m_ChunkZ, ChunkSector, GetFileName().c_str());
+		return false;
+	}
 
 	// Store the chunk data:
-	m_File.Seek(static_cast<int>(ChunkSector * 4096));
+	if (m_File.Seek(static_cast<Int64>(ChunkSector) * 4096) < 0)
+	{
+		LOGWARNING("Cannot save chunk [%d, %d], seeking in file \"%s\" failed", a_Chunk.m_ChunkX, a_Chunk.m_ChunkZ, GetFileName().c_str());
+		return false;
+	}
 	UInt32 ChunkSize = htonl(static_cast<UInt32>(a_Data.size() + 1));
 	if (m_File.Write(&ChunkSize, 4) != 4)
 	{
@@ -4081,18 +4106,8 @@ bool cWSSAnvil::cMCAFile::SetChunkData(const cChunkCoords & a_Chunk, const Conti
 		m_File.Write(Padding, 4096 - (BytesWritten % 4096));
 	}
 
-	// Store the header:
-	ChunkSize = (static_cast<UInt32>(a_Data.size()) + MCA_CHUNK_HEADER_LENGTH + 4095) / 4096;  // Round data size up to nearest 4KB sector, make it a sector number
-	if (ChunkSize > 255)
-	{
-		LOGWARNING("Cannot save chunk [%d, %d], the data is too large (%u KiB, maximum is 1024 KiB). Remove some entities and retry.",
-			a_Chunk.m_ChunkX, a_Chunk.m_ChunkZ, static_cast<unsigned>(ChunkSize * 4)
-		);
-		return false;
-	}
-
 	// Store the header info in the table
-	m_Header[LocalX + 32 * LocalZ] = htonl(static_cast<UInt32>((ChunkSector << 8) | ChunkSize));
+	m_Header[LocalX + 32 * LocalZ] = htonl(static_cast<UInt32>((ChunkSector << 8) | static_cast<unsigned>(SectorCount)));
 
 	// Set the modification time
 	m_TimeStamps[LocalX + 32 * LocalZ] =  htonl(static_cast<UInt32>(time(nullptr)));
@@ -4124,22 +4139,23 @@ unsigned cWSSAnvil::cMCAFile::FindFreeLocation(int a_LocalX, int a_LocalZ, const
 {
 	// See if it fits the current location:
 	unsigned ChunkLocation = ntohl(m_Header[a_LocalX + 32 * a_LocalZ]);
+	unsigned ChunkOffset = ChunkLocation >> 8;
 	unsigned ChunkLen = ChunkLocation & 0xff;
-	if (a_DataSize + MCA_CHUNK_HEADER_LENGTH <= (ChunkLen * 4096))
+	if ((ChunkOffset >= 2) && (a_DataSize + MCA_CHUNK_HEADER_LENGTH <= (ChunkLen * 4096)))
 	{
-		return ChunkLocation >> 8;
+		return ChunkOffset;
 	}
 
 	// Doesn't fit, append to the end of file (we're wasting a lot of space, TODO: fix this later)
-	unsigned MaxLocation = 2 << 8;  // Minimum sector is #2 - after the headers
+	unsigned MaxSector = 2;  // Minimum sector is #2 - after the headers
 	for (size_t i = 0; i < ARRAYCOUNT(m_Header); i++)
 	{
 		ChunkLocation = ntohl(m_Header[i]);
-		ChunkLocation = ChunkLocation + ((ChunkLocation & 0xff) << 8);  // Add the number of sectors used; don't care about the 4th byte
-		if (MaxLocation < ChunkLocation)
+		unsigned EndSector = (ChunkLocation >> 8) + (ChunkLocation & 0xff);
+		if (MaxSector < EndSector)
 		{
-			MaxLocation = ChunkLocation;
+			MaxSector = EndSector;
 		}
 	}  // for i - m_Header[]
-	return MaxLocation >> 8;
+	return MaxSector;
 }

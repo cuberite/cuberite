@@ -52,8 +52,18 @@ static void SaveStatToJSON(const StatisticsManager & Manager, Json::Value & a_Ou
 
 static void LoadCustomStatFromJSON(StatisticsManager & Manager, const Json::Value & a_In)
 {
+	if (!a_In.isObject())
+	{
+		return;
+	}
+
 	for (auto it = a_In.begin(); it != a_In.end(); ++it)
 	{
+		if (!it->isUInt())
+		{
+			continue;
+		}
+
 		const auto & Key = it.key().asString();
 		const auto & [Namespace, Name] = NamespaceSerializer::SplitNamespacedID(Key);
 
@@ -63,7 +73,14 @@ static void LoadCustomStatFromJSON(StatisticsManager & Manager, const Json::Valu
 			continue;
 		}
 
-		Manager.Custom[NamespaceSerializer::ToCustomStatistic(Name)] = it->asUInt();
+		try
+		{
+			Manager.Custom[NamespaceSerializer::ToCustomStatistic(Name)] = it->asUInt();
+		}
+		catch (const std::out_of_range &)
+		{
+			// Ignore unknown statistic names gracefully
+		}
 	}
 }
 
@@ -74,9 +91,26 @@ static void LoadCustomStatFromJSON(StatisticsManager & Manager, const Json::Valu
 void StatisticsSerializer::Load(StatisticsManager & Manager, const std::string & WorldPath, std::string && FileName)
 {
 	Json::Value Root;
-	InputFileStream(MakeStatisticsDirectory(WorldPath, std::move(FileName))) >> Root;
+	try
+	{
+		InputFileStream(MakeStatisticsDirectory(WorldPath, std::move(FileName))) >> Root;
+	}
+	catch (const Json::Exception & Oops)
+	{
+		LOGWARNING("Failed to parse player statistics JSON: %s", Oops.what());
+		return;
+	}
 
-	LoadCustomStatFromJSON(Manager, Root["stats"]["custom"]);
+	if (!Root.isObject())
+	{
+		return;
+	}
+	const auto & Stats = Root["stats"];
+	if (!Stats.isObject())
+	{
+		return;
+	}
+	LoadCustomStatFromJSON(Manager, Stats["custom"]);
 }
 
 
