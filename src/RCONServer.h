@@ -36,7 +36,8 @@ protected:
 	friend class cRCONListenCallbacks;
 
 	class cConnection :
-		public cTCPLink::cCallbacks
+		public cTCPLink::cCallbacks,
+		public std::enable_shared_from_this<cConnection>
 	{
 	public:
 		cConnection(cRCONServer & a_RCONServer, const AString & a_IPAddress);
@@ -53,8 +54,11 @@ protected:
 		/** Server that owns this connection and processes requests */
 		cRCONServer & m_RCONServer;
 
+		/** Mutex protecting m_Link across network thread callbacks and tick-thread RCON responses. */
+		mutable cCriticalSection m_CSLink;
+
 		/** The TCP link to the client */
-		cTCPLinkPtr m_Link;
+		cTCPLinkPtr m_Link TSA_GUARDED_BY(m_CSLink);
 
 		/** Address of the client */
 		AString m_IPAddress;

@@ -194,27 +194,52 @@ int cFile::Write(const void * a_Buffer, size_t a_NumBytes)
 
 
 
-long cFile::Seek (int iPosition)
+Int64 cFile::Seek (Int64 iPosition)
 {
 	ASSERT(IsOpen());
 
-	if (!IsOpen())
+	if (!IsOpen() || (iPosition < 0))
 	{
 		return -1;
 	}
 
-	if (fseek(m_File, iPosition, SEEK_SET) != 0)
-	{
-		return -1;
-	}
-	return ftell(m_File);
+	#ifdef _WIN32
+		if (_fseeki64(m_File, iPosition, SEEK_SET) != 0)
+		{
+			return -1;
+		}
+		return _ftelli64(m_File);
+	#else
+		auto ExceedsOffTMax = [](auto a_MaxVal, Int64 a_Pos) -> bool
+		{
+			if constexpr (sizeof(decltype(a_MaxVal)) < sizeof(Int64))
+			{
+				return (a_Pos > static_cast<Int64>(a_MaxVal));
+			}
+			else
+			{
+				UNUSED(a_MaxVal);
+				UNUSED(a_Pos);
+				return false;
+			}
+		};
+		if (ExceedsOffTMax(std::numeric_limits<off_t>::max(), iPosition))
+		{
+			return -1;
+		}
+		if (fseeko(m_File, static_cast<off_t>(iPosition), SEEK_SET) != 0)
+		{
+			return -1;
+		}
+		return static_cast<Int64>(ftello(m_File));
+	#endif
 }
 
 
 
 
 
-long cFile::Tell (void) const
+Int64 cFile::Tell (void) const
 {
 	ASSERT(IsOpen());
 
@@ -223,14 +248,18 @@ long cFile::Tell (void) const
 		return -1;
 	}
 
-	return ftell(m_File);
+	#ifdef _WIN32
+		return _ftelli64(m_File);
+	#else
+		return static_cast<Int64>(ftello(m_File));
+	#endif
 }
 
 
 
 
 
-long cFile::GetSize(void) const
+Int64 cFile::GetSize(void) const
 {
 	ASSERT(IsOpen());
 
@@ -239,20 +268,32 @@ long cFile::GetSize(void) const
 		return -1;
 	}
 
-	long CurPos = Tell();
+	Int64 CurPos = Tell();
 	if (CurPos < 0)
 	{
 		return -1;
 	}
-	if (fseek(m_File, 0, SEEK_END) != 0)
-	{
-		return -1;
-	}
-	long res = Tell();
-	if (fseek(m_File, static_cast<long>(CurPos), SEEK_SET) != 0)
-	{
-		return -1;
-	}
+	#ifdef _WIN32
+		if (_fseeki64(m_File, 0, SEEK_END) != 0)
+		{
+			return -1;
+		}
+		Int64 res = Tell();
+		if (_fseeki64(m_File, CurPos, SEEK_SET) != 0)
+		{
+			return -1;
+		}
+	#else
+		if (fseeko(m_File, 0, SEEK_END) != 0)
+		{
+			return -1;
+		}
+		Int64 res = Tell();
+		if (fseeko(m_File, static_cast<off_t>(CurPos), SEEK_SET) != 0)
+		{
+			return -1;
+		}
+	#endif
 	return res;
 }
 
@@ -269,19 +310,24 @@ int cFile::ReadRestOfFile(AString & a_Contents)
 		return -1;
 	}
 
-	long TotalSize = GetSize();
+	Int64 TotalSize = GetSize();
 	if (TotalSize < 0)
 	{
 		return -1;
 	}
 
-	long Position = Tell();
-	if (Position < 0)
+	Int64 Position = Tell();
+	if ((Position < 0) || (Position > TotalSize))
 	{
 		return -1;
 	}
 
-	auto DataSize = static_cast<size_t>(TotalSize - Position);
+	const UInt64 Diff = static_cast<UInt64>(TotalSize - Position);
+	if (Diff > static_cast<UInt64>(std::numeric_limits<int>::max()))
+	{
+		return -1;
+	}
+	auto DataSize = static_cast<size_t>(Diff);
 
 	a_Contents.resize(DataSize);  // TODO: investigate if worth hacking around std::string internals to avoid initialisation
 	return Read(a_Contents.data(), DataSize);
@@ -437,12 +483,12 @@ bool cFile::IsFile(const AString & a_Path)
 
 
 
-long cFile::GetSize(const AString & a_FileName)
+Int64 cFile::GetSize(const AString & a_FileName)
 {
 	struct stat st;
 	if (stat(a_FileName.c_str(), &st) == 0)
 	{
-		return static_cast<int>(st.st_size);
+		return static_cast<Int64>(st.st_size);
 	}
 	return -1;
 }
@@ -655,10 +701,20 @@ unsigned cFile::GetLastModificationTime(const AString & a_FileName)
 	#elif defined(ANDROID)
 		// Identical to Linux below, but st_mtime is an unsigned long, so cast is needed:
 		auto Time = static_cast<time_t>(st.st_mtime);
-		return static_cast<unsigned>(mktime(localtime(&Time)));
+		struct tm LocalTime{};
+		if (localtime_r(&Time, &LocalTime) == nullptr)
+		{
+			return 0;
+		}
+		return static_cast<unsigned>(mktime(&LocalTime));
 	#else
-		// Linux returns UTC time, convert to local timezone:
-		return static_cast<unsigned>(mktime(localtime(&st.st_mtime)));
+		// Linux returns UTC time, convert to local timezone (thread-safe localtime_r):
+		struct tm LocalTime{};
+		if (localtime_r(&st.st_mtime, &LocalTime) == nullptr)
+		{
+			return 0;
+		}
+		return static_cast<unsigned>(mktime(&LocalTime));
 	#endif
 }
 

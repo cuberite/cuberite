@@ -102,8 +102,9 @@ public:
 		cCSLock Lock(m_CS);
 		while (m_Contents.empty())
 		{
-			cCSUnlock Unlock(Lock);
+			Lock.Unlock();
 			m_evtAdded.Wait();
+			Lock.Lock();
 		}
 		ItemType item = m_Contents.front();
 		m_Contents.pop_front();
@@ -118,8 +119,9 @@ public:
 		cCSLock Lock(m_CS);
 		while (!m_Contents.empty())
 		{
-			cCSUnlock Unlock(Lock);
+			Lock.Unlock();
 			m_evtRemoved.Wait();
+			Lock.Lock();
 		}
 	}
 

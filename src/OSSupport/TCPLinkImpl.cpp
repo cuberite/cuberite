@@ -57,7 +57,12 @@ cTCPLinkImpl::cTCPLinkImpl(
 cTCPLinkImpl::~cTCPLinkImpl()
 {
 	// If the TLS context still exists, free it:
-	m_TlsContext.reset();
+	cLinkTlsContextPtr TlsCtx;
+	{
+		cCSLock Lock(m_CS);
+		TlsCtx = std::move(m_TlsContext);
+	}
+	TlsCtx.reset();
 
 	bufferevent_free(m_BufferEvent);
 }
@@ -131,12 +136,15 @@ cTCPLinkImplPtr cTCPLinkImpl::Connect(const AString & a_Host, UInt16 a_Port, cTC
 		virtual void OnError(int a_ErrorCode, const AString & a_ErrorMsg) override
 		{
 			m_Link->GetCallbacks()->OnError(a_ErrorCode, a_ErrorMsg);
-			cNetworkSingleton::Get().RemoveLink(m_Link.get());
+			m_Link->Close();
 		}
 
-		// Don't need to do anything for these
 		virtual void OnFinished() override
 		{
+			if (!m_IsConnecting)
+			{
+				m_Link->Close();
+			}
 		}
 
 		virtual void OnNameResolved(const AString & a_Name, const AString & a_IP) override
@@ -156,7 +164,10 @@ cTCPLinkImplPtr cTCPLinkImpl::Connect(const AString & a_Host, UInt16 a_Port, cTC
 void cTCPLinkImpl::Enable(cTCPLinkImplPtr a_Self)
 {
 	// Take hold of a shared copy of self, to keep as long as the callbacks are coming:
-	m_Self = std::move(a_Self);
+	{
+		cCSLock Lock(m_CS);
+		m_Self = std::move(a_Self);
+	}
 
 	// Set the LibEvent callbacks and enable processing:
 	bufferevent_setcb(m_BufferEvent, ReadCallback, WriteCallback, EventCallback, this);
@@ -169,17 +180,21 @@ void cTCPLinkImpl::Enable(cTCPLinkImplPtr a_Self)
 
 bool cTCPLinkImpl::Send(const void * a_Data, size_t a_Length)
 {
-	if (m_ShouldShutdown)
+	if (m_ShouldShutdown.load(std::memory_order_acquire))
 	{
 		LOGD("%s: Cannot send data, the link is already shut down.", __FUNCTION__);
 		return false;
 	}
 
 	// If running in TLS mode, push the data into the TLS context instead:
-	if (m_TlsContext != nullptr)
+	cLinkTlsContextPtr TlsCtx;
 	{
-		m_TlsContext->Send(a_Data, a_Length);
-		return true;
+		cCSLock Lock(m_CS);
+		TlsCtx = m_TlsContext;
+	}
+	if (TlsCtx != nullptr)
+	{
+		return TlsCtx->Send(a_Data, a_Length);
 	}
 
 	// Send the data:
@@ -192,12 +207,19 @@ bool cTCPLinkImpl::Send(const void * a_Data, size_t a_Length)
 
 void cTCPLinkImpl::Shutdown(void)
 {
-	// If running in TLS mode, notify the TLS layer:
-	if (m_TlsContext != nullptr)
+	// Mark shutdown BEFORE checking the output buffer length so a concurrent WriteCallback
+	// draining the last bytes cannot miss the pending shutdown:
+	m_ShouldShutdown.store(true, std::memory_order_release);
+
+	// If running in TLS mode, notify the TLS layer outside m_CS:
+	cLinkTlsContextPtr TlsCtx;
 	{
-		m_TlsContext->NotifyClose();
-		m_TlsContext->ResetSelf();
-		m_TlsContext.reset();
+		cCSLock Lock(m_CS);
+		TlsCtx = std::move(m_TlsContext);
+	}
+	if (TlsCtx != nullptr)
+	{
+		TlsCtx->ShutdownAndDetach();
 	}
 
 	// If there's no outgoing data, shutdown the socket directly:
@@ -206,9 +228,6 @@ void cTCPLinkImpl::Shutdown(void)
 		DoActualShutdown();
 		return;
 	}
-
-	// There's still outgoing data in the LibEvent buffer, schedule a shutdown when it's written to OS's TCP stack:
-	m_ShouldShutdown = true;
 }
 
 
@@ -217,12 +236,17 @@ void cTCPLinkImpl::Shutdown(void)
 
 void cTCPLinkImpl::Close(void)
 {
-	// If running in TLS mode, notify the TLS layer:
-	if (m_TlsContext != nullptr)
+	// Detach TLS context and self-reference under m_CS, then destroy outside m_CS:
+	cLinkTlsContextPtr TlsCtx;
+	cTCPLinkImplPtr SelfHold;
 	{
-		m_TlsContext->NotifyClose();
-		m_TlsContext->ResetSelf();
-		m_TlsContext.reset();
+		cCSLock Lock(m_CS);
+		TlsCtx = std::move(m_TlsContext);
+		SelfHold = std::move(m_Self);
+	}
+	if (TlsCtx != nullptr)
+	{
+		TlsCtx->ShutdownAndDetach();
 	}
 
 	// Disable all events on the socket, but keep it alive:
@@ -235,7 +259,7 @@ void cTCPLinkImpl::Close(void)
 	{
 		m_Server->RemoveLink(this);
 	}
-	m_Self.reset();
+	// SelfHold is released here, outside m_CS.
 }
 
 
@@ -249,9 +273,12 @@ AString cTCPLinkImpl::StartTLSClient(
 )
 {
 	// Check preconditions:
-	if (m_TlsContext != nullptr)
 	{
-		return "TLS is already active on this link";
+		cCSLock Lock(m_CS);
+		if (m_TlsContext != nullptr)
+		{
+			return "TLS is already active on this link";
+		}
 	}
 	if ((a_OwnCert == nullptr) != (a_OwnPrivKey == nullptr))
 	{
@@ -259,15 +286,16 @@ AString cTCPLinkImpl::StartTLSClient(
 	}
 
 	// Create the TLS context:
-	m_TlsContext = std::make_shared<cLinkTlsContext>(*this);
+	auto TlsCtx = std::make_shared<cLinkTlsContext>(*this);
+	int InitRes = 0;
 	if ((a_OwnCert == nullptr) && (a_TrustedRootCAs == nullptr))
 	{
 		// Use the (shared) default TLS config
-		m_TlsContext->Initialize(true);
+		InitRes = TlsCtx->Initialize(true);
 	}
 	else
 	{
-		// Need a specialized config for the own certificate / trusted root CAs:
+		// Need a specialized config for the own certificate and trusted root CAs:
 		auto Config = cSslConfig::MakeDefaultConfig(true);
 		if (a_OwnCert != nullptr)
 		{
@@ -278,19 +306,31 @@ AString cTCPLinkImpl::StartTLSClient(
 			Config->SetAuthMode(eSslAuthMode::Required);
 			Config->SetCACerts(std::move(a_TrustedRootCAs));
 		}
-		m_TlsContext->Initialize(Config);
+		InitRes = TlsCtx->Initialize(Config);
+	}
+	if (InitRes != 0)
+	{
+		return fmt::format(FMT_STRING("Failed to initialize TLS client context: {}"), InitRes);
 	}
 
-	// Enable SNI / peer name verification:
+	// Enable SNI / peer name verification before publishing to m_TlsContext:
 	if (!m_RemoteHost.empty())
 	{
-		m_TlsContext->SetExpectedPeerName(m_RemoteHost);
+		TlsCtx->SetExpectedPeerName(m_RemoteHost);
+	}
+	TlsCtx->SetSelf(cLinkTlsContextWPtr(TlsCtx));
+
+	{
+		cCSLock Lock(m_CS);
+		if (m_TlsContext != nullptr)
+		{
+			return "TLS is already active on this link";
+		}
+		m_TlsContext = TlsCtx;
 	}
 
-	m_TlsContext->SetSelf(cLinkTlsContextWPtr(m_TlsContext));
-
 	// Start the handshake:
-	m_TlsContext->Handshake();
+	TlsCtx->TryFinishHandshaking();
 	return {};
 }
 
@@ -305,9 +345,12 @@ AString cTCPLinkImpl::StartTLSServer(
 )
 {
 	// Check preconditions:
-	if (m_TlsContext != nullptr)
 	{
-		return "TLS is already active on this link";
+		cCSLock Lock(m_CS);
+		if (m_TlsContext != nullptr)
+		{
+			return "TLS is already active on this link";
+		}
 	}
 	if ((a_OwnCert == nullptr) || (a_OwnPrivKey == nullptr))
 	{
@@ -315,19 +358,39 @@ AString cTCPLinkImpl::StartTLSServer(
 	}
 
 	// Create the TLS context:
-	m_TlsContext = std::make_shared<cLinkTlsContext>(*this);
+	auto TlsCtx = std::make_shared<cLinkTlsContext>(*this);
 	{
 		auto Config = cSslConfig::MakeDefaultConfig(false);
 		Config->SetOwnCert(a_OwnCert, a_OwnPrivKey);
-		m_TlsContext->Initialize(std::move(Config));
+		const int InitRes = TlsCtx->Initialize(std::move(Config));
+		if (InitRes != 0)
+		{
+			return fmt::format(FMT_STRING("Failed to initialize TLS server context: {}"), InitRes);
+		}
 	}
-	m_TlsContext->SetSelf(cLinkTlsContextWPtr(m_TlsContext));
+	TlsCtx->SetSelf(cLinkTlsContextWPtr(TlsCtx));
+	{
+		cCSLock Lock(m_CS);
+		if (m_TlsContext != nullptr)
+		{
+			return "TLS is already active on this link";
+		}
+		m_TlsContext = TlsCtx;
+	}
 
-	// Push the initial data:
-	m_TlsContext->StoreReceivedData(a_StartTLSData.data(), a_StartTLSData.size());
+	// Push the initial data (keep local reference in case callbacks close the link):
+	TlsCtx->StoreReceivedData(a_StartTLSData.data(), a_StartTLSData.size());
 
-	// Start the handshake:
-	m_TlsContext->Handshake();
+	// Start the handshake if TLS is still active and has not already completed:
+	cLinkTlsContextPtr ActiveTls;
+	{
+		cCSLock Lock(m_CS);
+		ActiveTls = m_TlsContext;
+	}
+	if (ActiveTls != nullptr)
+	{
+		ActiveTls->TryFinishHandshaking();
+	}
 	return {};
 }
 
@@ -338,19 +401,42 @@ AString cTCPLinkImpl::StartTLSServer(
 void cTCPLinkImpl::ReadCallback(bufferevent * a_BufferEvent, void * a_Self)
 {
 	ASSERT(a_Self != nullptr);
-	cTCPLinkImpl * Self = static_cast<cTCPLinkImpl *>(a_Self);
+	cTCPLinkImplPtr Self;
+	{
+		auto * RawSelf = static_cast<cTCPLinkImpl *>(a_Self);
+		cCSLock Lock(RawSelf->m_CS);
+		Self = RawSelf->m_Self;
+	}
+	if (Self == nullptr)
+	{
+		// The link has already been closed or freed
+		return;
+	}
 	ASSERT(Self->m_BufferEvent == a_BufferEvent);
 	ASSERT(Self->m_Callbacks != nullptr);
 
 	// Read all the incoming data, in 1024-byte chunks:
 	char data[1024];
 	size_t length;
-	auto tlsContext = Self->m_TlsContext;
-	while ((length = bufferevent_read(a_BufferEvent, data, sizeof(data))) > 0)
+	for (;;)
 	{
+		cLinkTlsContextPtr tlsContext;
+		{
+			cCSLock Lock(Self->m_CS);
+			if (Self->m_Self == nullptr)
+			{
+				break;
+			}
+			tlsContext = Self->m_TlsContext;
+		}
+		length = bufferevent_read(a_BufferEvent, data, sizeof(data));
+		if (length == 0)
+		{
+			break;
+		}
 		if (tlsContext != nullptr)
 		{
-			ASSERT(tlsContext->IsLink(Self));
+			ASSERT(tlsContext->IsLink(Self.get()));
 			tlsContext->StoreReceivedData(data, length);
 		}
 		else
@@ -367,12 +453,22 @@ void cTCPLinkImpl::ReadCallback(bufferevent * a_BufferEvent, void * a_Self)
 void cTCPLinkImpl::WriteCallback(bufferevent * a_BufferEvent, void * a_Self)
 {
 	ASSERT(a_Self != nullptr);
-	auto Self = static_cast<cTCPLinkImpl *>(a_Self);
+	cTCPLinkImplPtr Self;
+	{
+		auto * RawSelf = static_cast<cTCPLinkImpl *>(a_Self);
+		cCSLock Lock(RawSelf->m_CS);
+		Self = RawSelf->m_Self;
+	}
+	if (Self == nullptr)
+	{
+		// The link has already been closed or freed
+		return;
+	}
 	ASSERT(Self->m_Callbacks != nullptr);
 
 	// If there's no more data to write and the link has been scheduled for shutdown, do the shutdown:
 	auto OutLen = evbuffer_get_length(bufferevent_get_output(Self->m_BufferEvent));
-	if ((OutLen == 0) && (Self->m_ShouldShutdown))
+	if ((OutLen == 0) && Self->m_ShouldShutdown.load(std::memory_order_acquire))
 	{
 		Self->DoActualShutdown();
 	}
@@ -385,7 +481,12 @@ void cTCPLinkImpl::WriteCallback(bufferevent * a_BufferEvent, void * a_Self)
 void cTCPLinkImpl::EventCallback(bufferevent * a_BufferEvent, short a_What, void * a_Self)
 {
 	ASSERT(a_Self != nullptr);
-	cTCPLinkImplPtr Self = static_cast<cTCPLinkImpl *>(a_Self)->m_Self;
+	cTCPLinkImplPtr Self;
+	{
+		auto * RawSelf = static_cast<cTCPLinkImpl *>(a_Self);
+		cCSLock Lock(RawSelf->m_CS);
+		Self = RawSelf->m_Self;
+	}
 	if (Self == nullptr)
 	{
 		// The link has already been freed
@@ -409,16 +510,20 @@ void cTCPLinkImpl::EventCallback(bufferevent * a_BufferEvent, short a_What, void
 		else
 		{
 			Self->m_Callbacks->OnError(err, evutil_socket_error_to_string(err));
-			if (Self->m_Server == nullptr)
-			{
-				cNetworkSingleton::Get().RemoveLink(Self.get());
-			}
-			else
-			{
-				Self->m_Server->RemoveLink(Self.get());
-			}
 		}
-		Self->m_Self.reset();
+		if (Self->m_Server == nullptr)
+		{
+			cNetworkSingleton::Get().RemoveLink(Self.get());
+		}
+		else
+		{
+			Self->m_Server->RemoveLink(Self.get());
+		}
+		cTCPLinkImplPtr OldSelf;
+		{
+			cCSLock Lock(Self->m_CS);
+			OldSelf = std::move(Self->m_Self);
+		}
 		return;
 	}
 
@@ -439,8 +544,12 @@ void cTCPLinkImpl::EventCallback(bufferevent * a_BufferEvent, short a_What, void
 	// If the connection has been closed, call the link callback and remove the connection:
 	if (a_What & BEV_EVENT_EOF)
 	{
-		// If running in TLS mode and there's data left in the TLS contect, report it:
-		auto tlsContext = Self->m_TlsContext;
+		// If running in TLS mode and there's data left in the TLS context, report it:
+		cLinkTlsContextPtr tlsContext;
+		{
+			cCSLock Lock(Self->m_CS);
+			tlsContext = Self->m_TlsContext;
+		}
 		if (tlsContext != nullptr)
 		{
 			tlsContext->FlushBuffers();
@@ -455,7 +564,11 @@ void cTCPLinkImpl::EventCallback(bufferevent * a_BufferEvent, short a_What, void
 		{
 			cNetworkSingleton::Get().RemoveLink(Self.get());
 		}
-		Self->m_Self.reset();
+		cTCPLinkImplPtr OldSelf;
+		{
+			cCSLock Lock(Self->m_CS);
+			OldSelf = std::move(Self->m_Self);
+		}
 		return;
 	}
 
@@ -470,21 +583,40 @@ void cTCPLinkImpl::EventCallback(bufferevent * a_BufferEvent, short a_What, void
 
 void cTCPLinkImpl::UpdateAddress(const sockaddr * a_Address, socklen_t a_AddrLen, AString & a_IP, UInt16 & a_Port)
 {
+	if ((a_Address == nullptr) || (a_AddrLen < static_cast<socklen_t>(sizeof(a_Address->sa_family))))
+	{
+		return;
+	}
+
 	// Based on the family specified in the address, use the correct datastructure to convert to IP string:
-	char IP[128];
+	char IP[128] = {};
 	switch (a_Address->sa_family)
 	{
 		case AF_INET:  // IPv4:
 		{
+			if (a_AddrLen < static_cast<socklen_t>(sizeof(sockaddr_in)))
+			{
+				return;
+			}
 			const sockaddr_in * sin = reinterpret_cast<const sockaddr_in *>(a_Address);
-			evutil_inet_ntop(AF_INET, &(sin->sin_addr), IP, sizeof(IP));
+			if (evutil_inet_ntop(AF_INET, &(sin->sin_addr), IP, sizeof(IP)) == nullptr)
+			{
+				return;
+			}
 			a_Port = ntohs(sin->sin_port);
 			break;
 		}
 		case AF_INET6:  // IPv6
 		{
+			if (a_AddrLen < static_cast<socklen_t>(sizeof(sockaddr_in6)))
+			{
+				return;
+			}
 			const sockaddr_in6 * sin = reinterpret_cast<const sockaddr_in6 *>(a_Address);
-			evutil_inet_ntop(AF_INET6, &(sin->sin6_addr), IP, sizeof(IP));
+			if (evutil_inet_ntop(AF_INET6, &(sin->sin6_addr), IP, sizeof(IP)) == nullptr)
+			{
+				return;
+			}
 			a_Port = ntohs(sin->sin6_port);
 			break;
 		}
@@ -492,8 +624,7 @@ void cTCPLinkImpl::UpdateAddress(const sockaddr * a_Address, socklen_t a_AddrLen
 		default:
 		{
 			LOGWARNING("%s: Unknown socket address family: %d", __FUNCTION__, a_Address->sa_family);
-			ASSERT(!"Unknown socket address family");
-			break;
+			return;
 		}
 	}
 	a_IP.assign(IP);
@@ -505,10 +636,12 @@ void cTCPLinkImpl::UpdateAddress(const sockaddr * a_Address, socklen_t a_AddrLen
 
 void cTCPLinkImpl::UpdateLocalAddress(void)
 {
-	sockaddr_storage sa;
+	sockaddr_storage sa = {};
 	socklen_t salen = static_cast<socklen_t>(sizeof(sa));
-	getsockname(bufferevent_getfd(m_BufferEvent), reinterpret_cast<sockaddr *>(&sa), &salen);
-	UpdateAddress(reinterpret_cast<const sockaddr *>(&sa), salen, m_LocalIP, m_LocalPort);
+	if (getsockname(bufferevent_getfd(m_BufferEvent), reinterpret_cast<sockaddr *>(&sa), &salen) == 0)
+	{
+		UpdateAddress(reinterpret_cast<const sockaddr *>(&sa), salen, m_LocalIP, m_LocalPort);
+	}
 }
 
 
@@ -517,10 +650,12 @@ void cTCPLinkImpl::UpdateLocalAddress(void)
 
 void cTCPLinkImpl::UpdateRemoteAddress(void)
 {
-	sockaddr_storage sa;
+	sockaddr_storage sa = {};
 	socklen_t salen = static_cast<socklen_t>(sizeof(sa));
-	getpeername(bufferevent_getfd(m_BufferEvent), reinterpret_cast<sockaddr *>(&sa), &salen);
-	UpdateAddress(reinterpret_cast<const sockaddr *>(&sa), salen, m_RemoteIP, m_RemotePort);
+	if (getpeername(bufferevent_getfd(m_BufferEvent), reinterpret_cast<sockaddr *>(&sa), &salen) == 0)
+	{
+		UpdateAddress(reinterpret_cast<const sockaddr *>(&sa), salen, m_RemoteIP, m_RemotePort);
+	}
 }
 
 
@@ -574,6 +709,7 @@ cTCPLinkImpl::cLinkTlsContext::cLinkTlsContext(cTCPLinkImpl & a_Link):
 
 void cTCPLinkImpl::cLinkTlsContext::SetSelf(cLinkTlsContextWPtr a_Self)
 {
+	cCSLock Lock(m_CSTls);
 	m_Self = std::move(a_Self);
 }
 
@@ -583,6 +719,22 @@ void cTCPLinkImpl::cLinkTlsContext::SetSelf(cLinkTlsContextWPtr a_Self)
 
 void cTCPLinkImpl::cLinkTlsContext::ResetSelf(void)
 {
+	cCSLock Lock(m_CSTls);
+	m_Self.reset();
+}
+
+
+
+
+
+void cTCPLinkImpl::cLinkTlsContext::ShutdownAndDetach(void)
+{
+	cCSLock Lock(m_CSTls);
+	if (m_HandshakeState == eHandshakeState::Ready)
+	{
+		FlushPendingCleartext();
+		NotifyClose();
+	}
 	m_Self.reset();
 }
 
@@ -592,10 +744,16 @@ void cTCPLinkImpl::cLinkTlsContext::ResetSelf(void)
 
 void cTCPLinkImpl::cLinkTlsContext::StoreReceivedData(const char * a_Data, size_t a_NumBytes)
 {
-	// Hold self alive for the duration of this function
-	cLinkTlsContextPtr Self(m_Self);
-
-	m_EncryptedData.append(a_Data, a_NumBytes);
+	cLinkTlsContextPtr Self;
+	{
+		cCSLock Lock(m_CSTls);
+		Self = m_Self.lock();
+		if (Self == nullptr)
+		{
+			return;
+		}
+		m_EncryptedData.append(a_Data, a_NumBytes);
+	}
 
 	// Try to finish a pending handshake:
 	TryFinishHandshaking();
@@ -610,26 +768,94 @@ void cTCPLinkImpl::cLinkTlsContext::StoreReceivedData(const char * a_Data, size_
 
 void cTCPLinkImpl::cLinkTlsContext::FlushBuffers(void)
 {
-	// Hold self alive for the duration of this function
-	cLinkTlsContextPtr Self(m_Self);
-
-	// If the handshake didn't complete yet, bail out:
-	if (!HasHandshaken())
+	cLinkTlsContextPtr Self;
 	{
-		return;
+		cCSLock Lock(m_CSTls);
+		Self = m_Self.lock();
+		if (Self == nullptr)
+		{
+			return;
+		}
+		// If the handshake hasn't finished notifying OnTlsHandshakeCompleted yet, bail out:
+		if (m_HandshakeState != eHandshakeState::Ready)
+		{
+			return;
+		}
+		// Flush any pending queued outgoing cleartext first:
+		if (!m_CleartextData.empty())
+		{
+			FlushPendingCleartext();
+			if (m_Self.expired())
+			{
+				return;
+			}
+		}
 	}
 
 	char Buffer[1024];
-	int NumBytes;
-	while ((NumBytes = ReadPlain(Buffer, sizeof(Buffer))) > 0)
+	for (;;)
 	{
-		m_Link.ReceivedCleartextData(Buffer, static_cast<size_t>(NumBytes));
-		if (m_Self.expired())
+		int NumBytes = 0;
 		{
-			// The callback closed the SSL context, bail out
-			return;
+			cCSLock Lock(m_CSTls);
+			if (m_Self.expired() || (m_HandshakeState != eHandshakeState::Ready))
+			{
+				return;
+			}
+			NumBytes = ReadPlain(Buffer, sizeof(Buffer));
 		}
+		if (NumBytes <= 0)
+		{
+			break;
+		}
+		// Invoke user callback outside m_CSTls to prevent cross-thread AB-BA deadlocks:
+		m_Link.ReceivedCleartextData(Buffer, static_cast<size_t>(NumBytes));
 	}
+}
+
+
+
+
+
+size_t cTCPLinkImpl::cLinkTlsContext::WriteAllPlain(const void * a_Data, size_t a_Length, bool & a_IsFatalError)
+{
+	a_IsFatalError = false;
+	const char * Ptr = static_cast<const char *>(a_Data);
+	size_t TotalWritten = 0;
+	while (TotalWritten < a_Length)
+	{
+		const int Written = WritePlain(Ptr + TotalWritten, a_Length - TotalWritten);
+		if (Written > 0)
+		{
+			TotalWritten += static_cast<size_t>(Written);
+			continue;
+		}
+		if ((Written != MBEDTLS_ERR_SSL_WANT_READ) && (Written != MBEDTLS_ERR_SSL_WANT_WRITE))
+		{
+			a_IsFatalError = true;
+		}
+		break;
+	}
+	return TotalWritten;
+}
+
+
+
+
+
+bool cTCPLinkImpl::cLinkTlsContext::FlushPendingCleartext(void)
+{
+	if (m_CleartextData.empty())
+	{
+		return true;
+	}
+	bool IsFatal = false;
+	const size_t Written = WriteAllPlain(m_CleartextData.data(), m_CleartextData.size(), IsFatal);
+	if (Written > 0)
+	{
+		m_CleartextData.erase(0, Written);
+	}
+	return !IsFatal;
 }
 
 
@@ -638,20 +864,46 @@ void cTCPLinkImpl::cLinkTlsContext::FlushBuffers(void)
 
 void cTCPLinkImpl::cLinkTlsContext::TryFinishHandshaking(void)
 {
-	// Hold self alive for the duration of this function
-	cLinkTlsContextPtr Self(m_Self);
-
-	// If the handshake hasn't finished yet, retry:
-	if (!HasHandshaken())
+	cLinkTlsContextPtr Self;
+	bool JustCompleted = false;
 	{
-		Handshake();
-		// If the handshake succeeded, write all the queued plaintext data:
+		cCSLock Lock(m_CSTls);
+		Self = m_Self.lock();
+		if (Self == nullptr)
+		{
+			return;
+		}
+		// Only drive the handshake while in Handshaking state; another thread in NotifyingHandshake
+		// is already delivering OnTlsHandshakeCompleted() and will flush buffers upon completion:
+		if (m_HandshakeState != eHandshakeState::Handshaking)
+		{
+			return;
+		}
+		if (!HasHandshaken())
+		{
+			Handshake();
+		}
 		if (HasHandshaken())
 		{
-			m_Link.GetCallbacks()->OnTlsHandshakeCompleted();
-			WritePlain(m_CleartextData.data(), m_CleartextData.size());
-			m_CleartextData.clear();
+			m_HandshakeState = eHandshakeState::NotifyingHandshake;
+			JustCompleted = true;
 		}
+	}
+
+	if (JustCompleted)
+	{
+		// Notify callback outside m_CSTls so callbacks may call Send() or Close() safely:
+		m_Link.GetCallbacks()->OnTlsHandshakeCompleted();
+		{
+			cCSLock Lock(m_CSTls);
+			m_HandshakeState = eHandshakeState::Ready;
+			if (!m_Self.expired())
+			{
+				FlushPendingCleartext();
+			}
+		}
+		// Drain any encrypted application bytes that arrived while OnTlsHandshakeCompleted() ran:
+		FlushBuffers();
 	}
 }
 
@@ -659,22 +911,52 @@ void cTCPLinkImpl::cLinkTlsContext::TryFinishHandshaking(void)
 
 
 
-void cTCPLinkImpl::cLinkTlsContext::Send(const void * a_Data, size_t a_Length)
+bool cTCPLinkImpl::cLinkTlsContext::Send(const void * a_Data, size_t a_Length)
 {
-	// Hold self alive for the duration of this function
-	cLinkTlsContextPtr Self(m_Self);
-
-	// If the handshake hasn't completed yet, queue the data:
-	if (!HasHandshaken())
+	cLinkTlsContextPtr Self;
+	bool NeedHandshakeRetry = false;
+	bool Ok = true;
 	{
-		m_CleartextData.append(reinterpret_cast<const char *>(a_Data), a_Length);
-		TryFinishHandshaking();
-		return;
+		cCSLock Lock(m_CSTls);
+		Self = m_Self.lock();
+		if (Self == nullptr)
+		{
+			return false;
+		}
+
+		// If the handshake hasn't finished notifying yet, queue the data:
+		if (m_HandshakeState != eHandshakeState::Ready)
+		{
+			m_CleartextData.append(reinterpret_cast<const char *>(a_Data), a_Length);
+			NeedHandshakeRetry = (m_HandshakeState == eHandshakeState::Handshaking);
+		}
+		else if (!m_CleartextData.empty())
+		{
+			// Preserve ordering when prior cleartext is queued (e.g. WANT_READ or WANT_WRITE):
+			m_CleartextData.append(reinterpret_cast<const char *>(a_Data), a_Length);
+			Ok = FlushPendingCleartext();
+		}
+		else
+		{
+			// The connection is all set up, write the cleartext data into the SSL context:
+			bool IsFatal = false;
+			const size_t Written = WriteAllPlain(a_Data, a_Length, IsFatal);
+			if (!IsFatal && (Written < a_Length))
+			{
+				m_CleartextData.append(static_cast<const char *>(a_Data) + Written, a_Length - Written);
+			}
+			Ok = !IsFatal;
+		}
 	}
 
-	// The connection is all set up, write the cleartext data into the SSL context:
-	WritePlain(a_Data, a_Length);
+	if (NeedHandshakeRetry)
+	{
+		TryFinishHandshaking();
+		return true;
+	}
+
 	FlushBuffers();
+	return Ok;
 }
 
 
@@ -683,8 +965,12 @@ void cTCPLinkImpl::cLinkTlsContext::Send(const void * a_Data, size_t a_Length)
 
 int cTCPLinkImpl::cLinkTlsContext::ReceiveEncrypted(unsigned char * a_Buffer, size_t a_NumBytes)
 {
-	// Hold self alive for the duration of this function
-	cLinkTlsContextPtr Self(m_Self);
+	cCSLock Lock(m_CSTls);
+	auto Self = m_Self.lock();
+	if (Self == nullptr)
+	{
+		return MBEDTLS_ERR_SSL_WANT_READ;
+	}
 
 	// If there's nothing queued in the buffer, report empty buffer:
 	if (m_EncryptedData.empty())
@@ -705,7 +991,10 @@ int cTCPLinkImpl::cLinkTlsContext::ReceiveEncrypted(unsigned char * a_Buffer, si
 
 int cTCPLinkImpl::cLinkTlsContext::SendEncrypted(const unsigned char * a_Buffer, size_t a_NumBytes)
 {
-	m_Link.SendRaw(a_Buffer, a_NumBytes);
+	if (!m_Link.SendRaw(a_Buffer, a_NumBytes))
+	{
+		return MBEDTLS_ERR_SSL_INTERNAL_ERROR;
+	}
 	return static_cast<int>(a_NumBytes);
 }
 
