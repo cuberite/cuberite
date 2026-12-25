@@ -571,6 +571,7 @@ static int tolua_cTCPLink_StartTLSClient(lua_State * L)
 		));
 		return 2;
 	}
+	S.Push(true);
 	return 1;
 }
 
@@ -774,7 +775,10 @@ static int tolua_cUDPEndpoint_Send(lua_State * L)
 	// Get the data to send:
 	AString data, remotePeer;
 	int remotePort = 0;
-	S.GetStackValues(2, data, remotePeer, remotePort);
+	if (!S.GetStackValues(2, data, remotePeer, remotePort))
+	{
+		return S.ApiParamError("Cannot read parameters.");
+	}
 
 	// Check the port:
 	if ((remotePort < 0) || (remotePort > USHRT_MAX))

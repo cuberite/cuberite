@@ -25,6 +25,7 @@
 #include "BlockEntities/HopperEntity.h"
 #include "BlockEntities/MobHeadEntity.h"
 #include "BlockEntities/NoteEntity.h"
+#include "Entities/Minecart.h"
 
 
 
@@ -552,17 +553,17 @@ static int tolua_cWorld_DoExplosionAt(lua_State * tolua_S)
 		L.LogStackTrace();
 		return 0;
 	}
+	Vector3i BedPos;
 	eExplosionSource SourceType;
-	void * SourceData;
+	void * SourceData = nullptr;
 	switch (SourceTypeInt)
 	{
 		case esBed:
 		{
 			// esBed receives a Vector3i SourceData param:
-			Vector3i pos;
-			L.GetStackValue(8, pos);
+			L.GetStackValue(8, BedPos);
 			SourceType = esBed;
-			SourceData = &pos;
+			SourceData = &BedPos;
 			break;
 		}
 
@@ -570,12 +571,35 @@ static int tolua_cWorld_DoExplosionAt(lua_State * tolua_S)
 		case esGhastFireball:
 		case esMonster:
 		case esPrimedTNT:
+		case esTNTMinecart:
 		case esWitherBirth:
 		case esWitherSkull:
 		{
-			// These all receive a cEntity descendant SourceData param:
+			// Validate concrete cEntity subtype to prevent C++ type confusion in HOOK_EXPLODING and HOOK_EXPLODED:
+			const char * ExpectedClass = "cEntity";
+			switch (SourceTypeInt)
+			{
+				case esGhastFireball: ExpectedClass = "cGhastFireballEntity"; break;
+				case esMonster:
+				case esWitherBirth:   ExpectedClass = "cMonster"; break;
+				case esPrimedTNT:     ExpectedClass = "cTNTEntity"; break;
+				case esTNTMinecart:   ExpectedClass = "cMinecartWithTNT"; break;
+				case esWitherSkull:   ExpectedClass = "cWitherSkullEntity"; break;
+				default: break;
+			}
 			cEntity * ent = nullptr;
-			L.GetStackValue(8, ent);
+			if (!lua_isnoneornil(L, 8))
+			{
+				const bool TypeOk = (SourceTypeInt == esTNTMinecart)
+					? (L.GetStackValue(8, ent) && (ent != nullptr) && (dynamic_cast<cMinecartWithTNT *>(ent) != nullptr))
+					: (L.IsParamUserType(8, ExpectedClass) && L.GetStackValue(8, ent));
+				if (!TypeOk)
+				{
+					LOGWARNING("cWorld:DoExplosionAt(): SourceData must be a %s for source type %d", ExpectedClass, SourceTypeInt);
+					L.LogStackTrace();
+					return 0;
+				}
+			}
 			SourceType = static_cast<eExplosionSource>(SourceTypeInt);
 			SourceData = ent;
 			break;
@@ -672,12 +696,15 @@ static int tolua_cWorld_DoWithNearestPlayer(lua_State * tolua_S)
 	}
 
 	// Get parameters:
-	cWorld * Self;
+	cWorld * Self = nullptr;
 	Vector3d Position;
-	double RangeLimit;
+	double RangeLimit = 0.0;
 	cLuaState::cRef FnRef;
 	bool CheckLineOfSight = true, IgnoreSpectators = true;  // Defaults for the optional params
-	L.GetStackValues(1, Self, Position, RangeLimit, FnRef, CheckLineOfSight, IgnoreSpectators);
+	if (!L.GetStackValues(1, Self, Position, RangeLimit, FnRef, CheckLineOfSight, IgnoreSpectators) || (Self == nullptr))
+	{
+		return L.ApiParamError("Invalid parameters for DoWithNearestPlayer");
+	}
 
 	if (!FnRef.IsValid())
 	{
@@ -1670,7 +1697,7 @@ static int tolua_cWorld_SpawnSplitExperienceOrbs(lua_State* tolua_S)
 
 	cWorld * self = nullptr;
 	Vector3d Position;
-	int Reward;
+	int Reward = 0;
 	L.GetStackValues(1, self, Position, Reward);
 	if (self == nullptr)
 	{
