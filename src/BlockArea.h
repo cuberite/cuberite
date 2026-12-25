@@ -349,7 +349,7 @@ public:
 	int GetSizeZ(void) const { return m_Size.z; }
 
 	/** Returns the volume of the area, as number of blocks */
-	int GetVolume(void) const { return m_Size.x * m_Size.y * m_Size.z; }
+	int GetVolume(void) const;
 
 	int GetOriginX(void) const { return m_Origin.x; }
 	int GetOriginY(void) const { return m_Origin.y; }

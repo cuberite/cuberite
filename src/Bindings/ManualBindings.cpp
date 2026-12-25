@@ -1325,8 +1325,7 @@ static int tolua_cPluginManager_BindCommand(lua_State * a_LuaState)
 	cPluginManager * self = cPluginManager::Get();
 	AString Command, Permission, HelpString;
 	cLuaState::cCallbackPtr Handler;
-	L.GetStackValues(idx, Command, Permission, Handler, HelpString);
-	if (!Handler->IsValid())
+	if (!L.GetStackValues(idx, Command, Permission, Handler, HelpString) || (Handler == nullptr) || !Handler->IsValid())
 	{
 		LOGERROR("\"BindCommand\": Cannot create a function reference. Command \"%s\" not bound.", Command.c_str());
 		return 0;
@@ -1391,8 +1390,7 @@ static int tolua_cPluginManager_BindConsoleCommand(lua_State * a_LuaState)
 	cPluginManager * self = cPluginManager::Get();
 	AString Command, HelpString;
 	cLuaState::cCallbackPtr Handler;
-	L.GetStackValues(idx, Command, Handler, HelpString);
-	if (!Handler->IsValid())
+	if (!L.GetStackValues(idx, Command, Handler, HelpString) || (Handler == nullptr) || !Handler->IsValid())
 	{
 		LOGERROR("\"BindConsoleCommand\": Cannot create a function reference. Console command \"%s\" not bound.", Command.c_str());
 		return 0;
@@ -1605,7 +1603,10 @@ static int tolua_cPlayer_GetUUID(lua_State * tolua_S)
 
 	// Get the params:
 	cPlayer * Self = nullptr;
-	L.GetStackValue(1, Self);
+	if (!L.GetStackValue(1, Self) || (Self == nullptr))
+	{
+		return L.ApiParamError("Invalid 'self'");
+	}
 
 	// Return the UUID as a string
 	L.Push(Self->GetUUID().ToShortString());
@@ -1631,11 +1632,14 @@ static int tolua_cPlayer_PlaceBlock(lua_State * tolua_S)
 	}
 
 	// Get the params:
-	cPlayer * Self;
+	cPlayer * Self = nullptr;
 	Vector3i Position;
-	BLOCKTYPE BlockType;
-	NIBBLETYPE BlockMeta;
-	L.GetStackValues(1, Self, Position, BlockType, BlockMeta);
+	BLOCKTYPE BlockType = 0;
+	NIBBLETYPE BlockMeta = 0;
+	if (!L.GetStackValues(1, Self, Position, BlockType, BlockMeta) || (Self == nullptr))
+	{
+		return cManualBindings::lua_do_error(tolua_S, "Error in function call '#funcname#': Invalid parameters");
+	}
 
 	if (!cChunkDef::IsValidHeight(Position))
 	{
@@ -2370,13 +2374,13 @@ static int tolua_cClientHandle_SendTimeUpdate(lua_State * L)
 		return 0;
 	}
 
-	cClientHandle * Client;
-	cTickTimeLong::rep WorldAge, WorldDate;
-	bool DoDayLightCycle;
-	S.GetStackValues(1, Client, WorldAge, WorldDate, DoDayLightCycle);
-	if (Client == nullptr)
+	cClientHandle * Client = nullptr;
+	cTickTimeLong::rep WorldAge = 0;
+	cTickTimeLong::rep WorldDate = 0;
+	bool DoDayLightCycle = false;
+	if (!S.GetStackValues(1, Client, WorldAge, WorldDate, DoDayLightCycle) || (Client == nullptr))
 	{
-		return S.ApiParamError("Invalid 'self'");
+		return S.ApiParamError("Invalid parameters for SendTimeUpdate");
 	}
 
 	Client->SendTimeUpdate(cTickTimeLong(WorldAge), cTickTimeLong(WorldDate), DoDayLightCycle);
@@ -2397,8 +2401,11 @@ static int tolua_cClientHandle_GetForgeMods(lua_State * L)
 	{
 		return 0;
 	}
-	cClientHandle * Client;
-	S.GetStackValue(1, Client);
+	cClientHandle * Client = nullptr;
+	if (!S.GetStackValue(1, Client) || (Client == nullptr))
+	{
+		return S.ApiParamError("Invalid 'self'");
+	}
 
 	S.Push(Client->GetForgeMods());
 	return 1;
@@ -2421,8 +2428,11 @@ static int tolua_cClientHandle_GetUUID(lua_State * tolua_S)
 	}
 
 	// Get the params:
-	cClientHandle * Self;
-	L.GetStackValue(1, Self);
+	cClientHandle * Self = nullptr;
+	if (!L.GetStackValue(1, Self) || (Self == nullptr))
+	{
+		return L.ApiParamError("Invalid 'self'");
+	}
 
 	// Return the UUID as a string:
 	L.Push(Self->GetUUID().ToShortString());
@@ -2501,10 +2511,13 @@ static int tolua_cMobHeadEntity_SetOwner(lua_State * tolua_S)
 
 
 	// Get the params:
-	cMobHeadEntity * Self;
+	cMobHeadEntity * Self = nullptr;
 	cUUID OwnerUUID;
 	AString OwnerName, OwnerTexture, OwnerTextureSignature;
-	L.GetStackValues(1, Self, OwnerUUID, OwnerName, OwnerTexture, OwnerTextureSignature);
+	if (!L.GetStackValues(1, Self, OwnerUUID, OwnerName, OwnerTexture, OwnerTextureSignature) || (Self == nullptr))
+	{
+		return L.ApiParamError("Invalid parameters for SetOwner");
+	}
 
 	// Set the owner:
 	Self->SetOwner(OwnerUUID, OwnerName, OwnerTexture, OwnerTextureSignature);
@@ -2528,8 +2541,11 @@ static int tolua_cMobHeadEntity_GetOwnerUUID(lua_State * tolua_S)
 	}
 
 	// Get the params:
-	cMobHeadEntity * Self;
-	L.GetStackValue(1, Self);
+	cMobHeadEntity * Self = nullptr;
+	if (!L.GetStackValue(1, Self) || (Self == nullptr))
+	{
+		return L.ApiParamError("Invalid 'self'");
+	}
 
 	// Return the UUID as a string:
 	cUUID Owner = Self->GetOwnerUUID();
@@ -2767,7 +2783,10 @@ static int tolua_get_cItem_m_LoreTable(lua_State * tolua_S)
 
 	// Get the params:
 	const cItem * Self = nullptr;
-	L.GetStackValue(1, Self);
+	if (!L.GetStackValue(1, Self) || (Self == nullptr))
+	{
+		return L.ApiParamError("Invalid 'self'");
+	}
 
 	// Push the result:
 	L.Push(Self->m_LoreTable);
@@ -2791,10 +2810,12 @@ static int tolua_cItem_EnchantByXPLevels(lua_State * tolua_S)
 	}
 
 	// Get the params:
-	cItem * Self;
-	unsigned NumXPLevels;
-	L.GetStackValue(1, Self);
-	L.GetStackValue(2, NumXPLevels);
+	cItem * Self = nullptr;
+	unsigned NumXPLevels = 0;
+	if (!L.GetStackValues(1, Self, NumXPLevels) || (Self == nullptr))
+	{
+		return L.ApiParamError("Invalid parameters for EnchantByXPLevels");
+	}
 
 	// Call:
 	L.Push(Self->EnchantByXPLevels(NumXPLevels, GetRandomProvider()));
@@ -2819,7 +2840,10 @@ static int tolua_set_cItem_m_LoreTable(lua_State * tolua_S)
 
 	// Get the params:
 	cItem * Self = nullptr;
-	L.GetStackValue(1, Self);
+	if (!L.GetStackValue(1, Self) || (Self == nullptr))
+	{
+		return L.ApiParamError("Invalid 'self'");
+	}
 
 	// Set the value:
 	Self->m_LoreTable.clear();
@@ -3186,10 +3210,10 @@ static int tolua_cLineBlockTracer_LineOfSightTrace(lua_State * tolua_S)
 			return 0;
 		}
 		// Get the params:
-		cWorld * world;
-		double startX, startY, startZ;
-		double endX, endY, endZ;
-		if (!L.GetStackValues(idx, world, startX, startY, startZ, endX, endY, endZ))
+		cWorld * world = nullptr;
+		double startX = 0.0, startY = 0.0, startZ = 0.0;
+		double endX = 0.0, endY = 0.0, endZ = 0.0;
+		if (!L.GetStackValues(idx, world, startX, startY, startZ, endX, endY, endZ) || (world == nullptr))
 		{
 			LOGWARNING("cLineBlockTracer:LineOfSightTrace(): Cannot read parameters, aborting the trace.");
 			L.LogStackTrace();
@@ -3214,10 +3238,10 @@ static int tolua_cLineBlockTracer_LineOfSightTrace(lua_State * tolua_S)
 			return 0;
 		}
 		// Get the params:
-		cWorld * world;
+		cWorld * world = nullptr;
 		Vector3d start;
 		Vector3d end;
-		if (!L.GetStackValues(idx, world, start, end))
+		if (!L.GetStackValues(idx, world, start, end) || (world == nullptr))
 		{
 			LOGWARNING("cLineBlockTracer:LineOfSightTrace(): Cannot read parameters, aborting the trace.");
 			L.LogStackTrace();
@@ -3225,7 +3249,7 @@ static int tolua_cLineBlockTracer_LineOfSightTrace(lua_State * tolua_S)
 			return 0;
 		}
 		int lineOfSight = cLineBlockTracer::losAirWater;
-		L.GetStackValue(idx + 7, lineOfSight);
+		L.GetStackValue(idx + 3, lineOfSight);
 		L.Push(cLineBlockTracer::LineOfSightTrace(*world, start, end, lineOfSight));
 		return 1;
 	}
@@ -3266,7 +3290,7 @@ static int tolua_cLineBlockTracer_Trace(lua_State * tolua_S)
 	}
 
 	// Get the params:
-	cWorld * world;
+	cWorld * world = nullptr;
 	Vector3d start;
 	Vector3d end;
 	cLuaState::cTableRefPtr callbacks;
@@ -3280,7 +3304,7 @@ static int tolua_cLineBlockTracer_Trace(lua_State * tolua_S)
 		L.CheckParamEnd  (idx + 8)
 	)
 	{
-		if (!L.GetStackValues(idx, world, callbacks, start.x, start.y, start.z, end.x, end.y, end.z))
+		if (!L.GetStackValues(idx, world, callbacks, start.x, start.y, start.z, end.x, end.y, end.z) || (world == nullptr) || (callbacks == nullptr))
 		{
 			LOGWARNING("cLineBlockTracer:Trace(): Cannot read parameters (starting at idx %d), aborting the trace.", idx);
 			L.LogStackTrace();
@@ -3301,7 +3325,7 @@ static int tolua_cLineBlockTracer_Trace(lua_State * tolua_S)
 		L.CheckParamEnd (idx + 4)
 	)
 	{
-		if (!L.GetStackValues(idx, world, callbacks, start, end))
+		if (!L.GetStackValues(idx, world, callbacks, start, end) || (world == nullptr) || (callbacks == nullptr))
 		{
 			LOGWARNING("cLineBlockTracer:Trace(): Cannot read parameters (starting at idx %d), aborting the trace.", idx);
 			L.LogStackTrace();
@@ -3339,13 +3363,14 @@ static int tolua_cLuaWindow_new(lua_State * tolua_S)
 	}
 
 	// Read params:
-	int windowType, slotsX, slotsY;
+	int windowType = 0, slotsX = 0, slotsY = 0;
 	AString title;
 	if (!L.GetStackValues(2, windowType, slotsX, slotsY, title))
 	{
 		LOGWARNING("%s: Cannot read Lua parameters", __FUNCTION__);
 		L.LogStackValues();
 		L.LogStackTrace();
+		return 0;
 	}
 
 	// Create the window and return it:
@@ -3375,13 +3400,14 @@ static int tolua_cLuaWindow_new_local(lua_State * tolua_S)
 	}
 
 	// Read params:
-	int windowType, slotsX, slotsY;
+	int windowType = 0, slotsX = 0, slotsY = 0;
 	AString title;
 	if (!L.GetStackValues(2, windowType, slotsX, slotsY, title))
 	{
 		LOGWARNING("%s: Cannot read Lua parameters", __FUNCTION__);
 		L.LogStackValues();
 		L.LogStackTrace();
+		return 0;
 	}
 
 	// Create the window, register it for GC and return it:
@@ -3409,10 +3435,13 @@ static int tolua_cRoot_DoWithPlayerByUUID(lua_State * tolua_S)
 	}
 
 	// Get parameters:
-	cRoot * Self;
+	cRoot * Self = nullptr;
 	cUUID PlayerUUID;
 	cLuaState::cRef FnRef;
-	L.GetStackValues(1, Self, PlayerUUID, FnRef);
+	if (!L.GetStackValues(1, Self, PlayerUUID, FnRef) || (Self == nullptr))
+	{
+		return L.ApiParamError("Invalid parameters for DoWithPlayerByUUID");
+	}
 
 	if (PlayerUUID.IsNil())
 	{
@@ -3586,10 +3615,13 @@ static int tolua_cServer_RegisterForgeMod(lua_State * a_LuaState)
 		return 0;
 	}
 
-	cServer * Server;
+	cServer * Server = nullptr;
 	AString Name, Version;
-	UInt32 Protocol;
-	L.GetStackValues(1, Server, Name, Version, Protocol);
+	UInt32 Protocol = 0;
+	if (!L.GetStackValues(1, Server, Name, Version, Protocol) || (Server == nullptr))
+	{
+		return L.ApiParamError("Invalid parameters for RegisterForgeMod");
+	}
 
 	if (!Server->RegisterForgeMod(Name, Version, Protocol))
 	{
@@ -4216,7 +4248,10 @@ static int tolua_cCuboid_Assign(lua_State * tolua_S)
 	}
 
 	cCuboid * self = nullptr;
-	L.GetStackValue(1, self);
+	if (!L.GetStackValue(1, self) || (self == nullptr))
+	{
+		return L.ApiParamError("Invalid 'self'");
+	}
 
 	// Check the old coord-based signature:
 	int x1, y1, z1, x2, y2, z2;
@@ -4261,7 +4296,10 @@ static int tolua_cCuboid_IsInside(lua_State * tolua_S)
 	}
 
 	cCuboid * self = nullptr;
-	L.GetStackValue(1, self);
+	if (!L.GetStackValue(1, self) || (self == nullptr))
+	{
+		return L.ApiParamError("Invalid 'self'");
+	}
 
 	// Check the old coord-based signature:
 	int x, y, z;
@@ -4297,7 +4335,10 @@ static int tolua_cCuboid_Move(lua_State * tolua_S)
 	}
 
 	cCuboid * self = nullptr;
-	L.GetStackValue(1, self);
+	if (!L.GetStackValue(1, self) || (self == nullptr))
+	{
+		return L.ApiParamError("Invalid 'self'");
+	}
 
 	// Check the old coord-based signature:
 	int x, y, z;
@@ -4333,7 +4374,10 @@ static int tolua_cEntity_Destroy(lua_State * tolua_S)
 
 	// Get the params:
 	cEntity * self = nullptr;
-	L.GetStackValue(1, self);
+	if (!L.GetStackValue(1, self) || (self == nullptr))
+	{
+		return L.ApiParamError("Invalid 'self'");
+	}
 
 	if (lua_gettop(L) == 2)
 	{
@@ -4364,7 +4408,10 @@ static int tolua_cEntity_IsSubmerged(lua_State * tolua_S)
 
 	// Get the params:
 	cEntity * self = nullptr;
-	L.GetStackValue(1, self);
+	if (!L.GetStackValue(1, self) || (self == nullptr))
+	{
+		return L.ApiParamError("Invalid 'self'");
+	}
 
 	// API function deprecated:
 	LOGWARNING("cEntity:IsSubmerged() is deprecated. Use cEntity:IsHeadInWater() instead.");
@@ -4389,7 +4436,10 @@ static int tolua_cEntity_IsSwimming(lua_State * tolua_S)
 
 	// Get the params:
 	cEntity * self = nullptr;
-	L.GetStackValue(1, self);
+	if (!L.GetStackValue(1, self) || (self == nullptr))
+	{
+		return L.ApiParamError("Invalid 'self'");
+	}
 
 	// API function deprecated
 	LOGWARNING("cEntity:IsSwimming() is deprecated. Use cEntity:IsInWater() instead.");

@@ -536,12 +536,12 @@ static int tolua_cWorld_DoExplosionAt(lua_State * tolua_S)
 	}
 
 	// Read the params:
-	cWorld * World;
-	double ExplosionSize;
-	int BlockX, BlockY, BlockZ;
-	bool CanCauseFire;
-	int SourceTypeInt;
-	if (!L.GetStackValues(1, World, ExplosionSize, BlockX, BlockY, BlockZ, CanCauseFire, SourceTypeInt))
+	cWorld * World = nullptr;
+	double ExplosionSize = 0.0;
+	int BlockX = 0, BlockY = 0, BlockZ = 0;
+	bool CanCauseFire = false;
+	int SourceTypeInt = 0;
+	if (!L.GetStackValues(1, World, ExplosionSize, BlockX, BlockY, BlockZ, CanCauseFire, SourceTypeInt) || (World == nullptr))
 	{
 		LOGWARNING("World:DoExplosionAt(): invalid parameters");
 		L.LogStackTrace();
@@ -561,7 +561,12 @@ static int tolua_cWorld_DoExplosionAt(lua_State * tolua_S)
 		case esBed:
 		{
 			// esBed receives a Vector3i SourceData param:
-			L.GetStackValue(8, BedPos);
+			if (!lua_isnoneornil(L, 8) && !L.GetStackValue(8, BedPos))
+			{
+				LOGWARNING("cWorld:DoExplosionAt(): SourceData must be a Vector3i for esBed");
+				L.LogStackTrace();
+				return 0;
+			}
 			SourceType = esBed;
 			SourceData = &BedPos;
 			break;
@@ -647,10 +652,13 @@ static int tolua_cWorld_DoWithPlayerByUUID(lua_State * tolua_S)
 	}
 
 	// Get parameters:
-	cWorld * Self;
+	cWorld * Self = nullptr;
 	cUUID PlayerUUID;
 	cLuaState::cRef FnRef;
-	L.GetStackValues(1, Self, PlayerUUID, FnRef);
+	if (!L.GetStackValues(1, Self, PlayerUUID, FnRef) || (Self == nullptr))
+	{
+		return L.ApiParamError("Invalid parameters for DoWithPlayerByUUID");
+	}
 
 	if (PlayerUUID.IsNil())
 	{
@@ -1623,11 +1631,10 @@ static int tolua_cWorld_SetTimeOfDay(lua_State * tolua_S)
 
 	// Get params:
 	cWorld * Self = nullptr;
-	cTickTime::rep Time;
-	L.GetStackValues(1, Self, Time);
-	if (Self == nullptr)
+	cTickTime::rep Time = 0;
+	if (!L.GetStackValues(1, Self, Time) || (Self == nullptr))
 	{
-		return L.ApiParamError("Invalid 'self'");
+		return L.ApiParamError("Invalid parameters for SetTimeOfDay");
 	}
 
 	// Call the function:
@@ -1735,8 +1742,7 @@ static int tolua_cWorld_TryGetHeight(lua_State * tolua_S)
 	cWorld * self = nullptr;
 	int BlockX = 0;
 	int BlockZ = 0;
-	L.GetStackValues(1, self, BlockX, BlockZ);
-	if (self == nullptr)
+	if (!L.GetStackValues(1, self, BlockX, BlockZ) || (self == nullptr))
 	{
 		tolua_error(tolua_S, "Invalid 'self' in function 'TryGetHeight'", nullptr);
 		return 0;
@@ -1776,7 +1782,11 @@ static int tolua_cWorld_GetHeight(lua_State * tolua_S)
 	cWorld * self = nullptr;
 	int BlockX = 0;
 	int BlockZ = 0;
-	L.GetStackValues(1, self, BlockX, BlockZ);
+	if (!L.GetStackValues(1, self, BlockX, BlockZ) || (self == nullptr))
+	{
+		tolua_error(tolua_S, "Invalid 'self' in function 'GetHeight'", nullptr);
+		return 0;
+	}
 
 	// Call the implementation:
 	L.LogStackTrace();

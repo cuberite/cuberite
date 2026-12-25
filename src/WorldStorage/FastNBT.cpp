@@ -118,6 +118,10 @@ AString cNBTParseErrorCategory::message(int a_Condition) const
 		{
 			return "Maximum NBT nesting depth exceeded";
 		}
+		case eNBTParseError::npMaxTagsExceeded:
+		{
+			return "Maximum NBT tag count exceeded";
+		}
 	}
 	UNREACHABLE("Unsupported nbt parse error");
 }
@@ -222,6 +226,11 @@ eNBTParseError cParsedNBT::Parse(void)
 					continue;
 				}
 
+				if (m_Tags.size() >= MAX_PARSE_TAGS)
+				{
+					return eNBTParseError::npMaxTagsExceeded;
+				}
+
 				NewIdx = static_cast<int>(m_Tags.size());
 				m_Tags.emplace_back(TagType, static_cast<int>(Frame.m_ParentIdx), Frame.m_PrevSibling);
 				if (Frame.m_PrevSibling >= 0)
@@ -246,6 +255,11 @@ eNBTParseError cParsedNBT::Parse(void)
 					continue;
 				}
 				--Frame.m_Remaining;
+
+				if (m_Tags.size() >= MAX_PARSE_TAGS)
+				{
+					return eNBTParseError::npMaxTagsExceeded;
+				}
 
 				TagType = Frame.m_ListChildType;
 				NewIdx = static_cast<int>(m_Tags.size());
@@ -293,6 +307,10 @@ eNBTParseError cParsedNBT::Parse(void)
 			if ((Count < 0) || (static_cast<size_t>(Count) > (m_Data.size() - m_Pos) / MinChildSize))
 			{
 				return eNBTParseError::npListInvalidLength;
+			}
+			if (static_cast<size_t>(Count) > (MAX_PARSE_TAGS - m_Tags.size()))
+			{
+				return eNBTParseError::npMaxTagsExceeded;
 			}
 			if (Count > 0)
 			{

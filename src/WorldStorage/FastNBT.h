@@ -124,6 +124,7 @@ enum class eNBTParseError
 	npArrayInvalidLength,
 	npUnknownTag,
 	npMaxDepthExceeded,
+	npMaxTagsExceeded,
 };
 
 // The following is required to make an error_code constructible from an eNBTParseError
@@ -354,6 +355,7 @@ protected:
 	size_t m_Pos;
 
 	static constexpr size_t MAX_PARSE_DEPTH = 512;
+	static constexpr size_t MAX_PARSE_TAGS  = 1048576;
 
 	eNBTParseError Parse(void);
 	eNBTParseError ReadString(size_t & a_StringStart, size_t & a_StringLen);  // Reads a simple string (2 bytes length + data), sets the string descriptors

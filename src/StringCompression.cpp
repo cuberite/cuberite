@@ -161,9 +161,9 @@ Compression::Extractor::~Extractor()
 
 
 
-Compression::Result Compression::Extractor::ExtractGZip(ContiguousByteBufferView Input)
+Compression::Result Compression::Extractor::ExtractGZip(ContiguousByteBufferView Input, size_t a_MaxExtractSize)
 {
-	return Extract<&libdeflate_gzip_decompress>(Input);
+	return Extract<&libdeflate_gzip_decompress>(Input, a_MaxExtractSize);
 }
 
 
@@ -172,16 +172,16 @@ Compression::Result Compression::Extractor::ExtractGZip(ContiguousByteBufferView
 
 Compression::Result Compression::Extractor::ExtractZLib(ContiguousByteBufferView Input)
 {
-	return Extract<&libdeflate_zlib_decompress>(Input);
+	return Extract<&libdeflate_zlib_decompress>(Input, DefaultMaxExtractSize);
 }
 
 
 
 
 
-Compression::Result Compression::Extractor::ExtractZLib(ContiguousByteBufferView Input, size_t UncompressedSize)
+Compression::Result Compression::Extractor::ExtractZLib(ContiguousByteBufferView Input, size_t UncompressedSize, size_t a_MaxExtractSize)
 {
-	return Extract<&libdeflate_zlib_decompress>(Input, UncompressedSize);
+	return Extract<&libdeflate_zlib_decompress>(Input, UncompressedSize, a_MaxExtractSize);
 }
 
 
@@ -189,26 +189,32 @@ Compression::Result Compression::Extractor::ExtractZLib(ContiguousByteBufferView
 
 
 template <auto Algorithm>
-Compression::Result Compression::Extractor::Extract(const ContiguousByteBufferView Input)
+Compression::Result Compression::Extractor::Extract(const ContiguousByteBufferView Input, const size_t a_MaxExtractSize)
 {
 	// First see if the stack buffer has enough space:
 	{
 		Result::Static Buffer;
 		size_t BytesWrittenOut;
+		const size_t StackCapacity = std::min(Buffer.size(), a_MaxExtractSize);
 
-		switch (Algorithm(m_Handle, Input.data(), Input.size(), Buffer.data(), Buffer.size(), &BytesWrittenOut))
+		switch (Algorithm(m_Handle, Input.data(), Input.size(), Buffer.data(), StackCapacity, &BytesWrittenOut))
 		{
 			case LIBDEFLATE_SUCCESS: return { Buffer, BytesWrittenOut };
-			case LIBDEFLATE_INSUFFICIENT_SPACE: break;
+			case LIBDEFLATE_INSUFFICIENT_SPACE:
+			{
+				if (StackCapacity >= a_MaxExtractSize)
+				{
+					throw std::runtime_error("Extracted data exceeds maximum allowed size.");
+				}
+				break;
+			}
 			default: throw std::runtime_error("Data extraction failed.");
 		}
 	}
 
 	// No it doesn't. Allocate space on the heap to write the extraction result, increasing in powers of 2
 	// up to a hard cap to prevent zip-bomb OOM DoS and size_t overflow.
-	static constexpr size_t MaxExtractCapacity = 64 MiB;
-
-	auto DynamicCapacity = Result::StaticCapacity * 2;
+	auto DynamicCapacity = std::min(Result::StaticCapacity * 2, a_MaxExtractSize);
 	while (true)
 	{
 		size_t BytesWrittenOut;
@@ -219,11 +225,18 @@ Compression::Result Compression::Extractor::Extract(const ContiguousByteBufferVi
 			case libdeflate_result::LIBDEFLATE_SUCCESS: return { std::move(Dynamic), BytesWrittenOut };
 			case libdeflate_result::LIBDEFLATE_INSUFFICIENT_SPACE:
 			{
-				if (DynamicCapacity >= MaxExtractCapacity)
+				if (DynamicCapacity >= a_MaxExtractSize)
 				{
 					throw std::runtime_error("Extracted data exceeds maximum allowed size.");
 				}
-				DynamicCapacity *= 2;
+				if (DynamicCapacity > (a_MaxExtractSize / 2))
+				{
+					DynamicCapacity = a_MaxExtractSize;
+				}
+				else
+				{
+					DynamicCapacity *= 2;
+				}
 				continue;
 			}
 			default: throw std::runtime_error("Data extraction failed.");
@@ -236,11 +249,10 @@ Compression::Result Compression::Extractor::Extract(const ContiguousByteBufferVi
 
 
 template <auto Algorithm>
-Compression::Result Compression::Extractor::Extract(const ContiguousByteBufferView Input, size_t UncompressedSize)
+Compression::Result Compression::Extractor::Extract(const ContiguousByteBufferView Input, size_t UncompressedSize, const size_t a_MaxExtractSize)
 {
 	// Guard against zip-bomb OOM DoS from untrusted or plugin-supplied expected lengths:
-	static constexpr size_t MaxExtractCapacity = 64 * 1024 * 1024;  // 64 MiB
-	if (UncompressedSize > MaxExtractCapacity)
+	if (UncompressedSize > a_MaxExtractSize)
 	{
 		throw std::runtime_error("Requested decompression size exceeds safety limit.");
 	}

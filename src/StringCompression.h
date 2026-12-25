@@ -65,18 +65,20 @@ namespace Compression
 	{
 	public:
 
+		static constexpr size_t DefaultMaxExtractSize = 64 * 1024 * 1024;  // 64 MiB
+
 		/** Creates a new extractor instance. */
 		Extractor();
 		~Extractor();
 
-		Result ExtractGZip(ContiguousByteBufferView Input);
+		Result ExtractGZip(ContiguousByteBufferView Input, size_t a_MaxExtractSize = DefaultMaxExtractSize);
 		Result ExtractZLib(ContiguousByteBufferView Input);
-		Result ExtractZLib(ContiguousByteBufferView Input, size_t UncompressedSize);
+		Result ExtractZLib(ContiguousByteBufferView Input, size_t UncompressedSize, size_t a_MaxExtractSize = DefaultMaxExtractSize);
 
 	private:
 
-		template <auto Algorithm> Result Extract(ContiguousByteBufferView Input);
-		template <auto Algorithm> Result Extract(ContiguousByteBufferView Input, size_t UncompressedSize);
+		template <auto Algorithm> Result Extract(ContiguousByteBufferView Input, size_t a_MaxExtractSize);
+		template <auto Algorithm> Result Extract(ContiguousByteBufferView Input, size_t UncompressedSize, size_t a_MaxExtractSize);
 
 		libdeflate_decompressor * m_Handle;
 	};

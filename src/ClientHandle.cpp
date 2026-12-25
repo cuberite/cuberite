@@ -776,6 +776,11 @@ void cClientHandle::StreamChunk(int a_ChunkX, int a_ChunkZ, cChunkSender::Priori
 
 void cClientHandle::HandleAnimation(const bool a_SwingMainHand)
 {
+	if ((m_Player == nullptr) || (m_Player->GetWorld() == nullptr))
+	{
+		return;
+	}
+
 	if (cPluginManager::Get()->CallHookPlayerAnimation(*m_Player, a_SwingMainHand ? 0 : 1))
 	{
 		// Plugin disagrees, bail out:
@@ -801,6 +806,11 @@ void cClientHandle::HandleNPCTrade(int a_SlotNum)
 
 void cClientHandle::HandleOpenHorseInventory()
 {
+	if (m_Player == nullptr)
+	{
+		return;
+	}
+
 	m_Player->OpenHorseInventory();
 }
 
@@ -862,6 +872,11 @@ bool cClientHandle::HandleLogin()
 
 void cClientHandle::HandleCreativeInventory(Int16 a_SlotNum, const cItem & a_HeldItem, eClickAction a_ClickAction)
 {
+	if (m_Player == nullptr)
+	{
+		return;
+	}
+
 	// This is for creative Inventory changes
 	if (!m_Player->IsGameModeCreative())
 	{
@@ -889,6 +904,11 @@ void cClientHandle::HandleCreativeInventory(Int16 a_SlotNum, const cItem & a_Hel
 
 void cClientHandle::HandleCrouch(const bool a_IsCrouching)
 {
+	if (m_Player == nullptr)
+	{
+		return;
+	}
+
 	m_Player->SetCrouch(a_IsCrouching);
 }
 
@@ -898,6 +918,11 @@ void cClientHandle::HandleCrouch(const bool a_IsCrouching)
 
 void cClientHandle::HandleEnchantItem(UInt8 a_WindowID, UInt8 a_Enchantment)
 {
+	if (m_Player == nullptr)
+	{
+		return;
+	}
+
 	if (a_Enchantment > 2)
 	{
 		LOGD("Player \"%s\" tried to select an invalid enchantment - hacked client?", GetUsername().c_str());
@@ -986,6 +1011,11 @@ void cClientHandle::HandlePlayerAbilities(bool a_IsFlying, float FlyingSpeed, fl
 {
 	UNUSED(FlyingSpeed);  // Ignore the client values for these
 	UNUSED(WalkingSpeed);
+
+	if (m_Player == nullptr)
+	{
+		return;
+	}
 
 	m_Player->SetFlying(a_IsFlying);
 }
@@ -1169,13 +1199,18 @@ void cClientHandle::HandleBeaconSelection(unsigned a_PrimaryEffect, unsigned a_S
 
 void cClientHandle::HandleCommandBlockBlockChange(Vector3i a_BlockPos, const AString & a_NewCommand)
 {
+	if ((m_Player == nullptr) || (m_Player->GetWorld() == nullptr))
+	{
+		return;
+	}
+
 	if (a_NewCommand.empty())
 	{
 		LOGD("Player \"%s\" send an empty command block string - hacked client?", GetUsername().c_str());
 		return;
 	}
 
-	if ((m_Player == nullptr) || !m_Player->HasPermission("cuberite.commandblock.set"))
+	if (!m_Player->HasPermission("cuberite.commandblock.set"))
 	{
 		SendChat("You cannot edit command blocks on this server", mtFailure);
 		return;
@@ -1226,6 +1261,11 @@ void cClientHandle::HandleAnvilItemName(const AString & a_ItemName)
 
 void cClientHandle::HandleLeftClick(Vector3i a_BlockPos, eBlockFace a_BlockFace, UInt8 a_Status)
 {
+	if ((m_Player == nullptr) || (m_Player->GetWorld() == nullptr))
+	{
+		return;
+	}
+
 	FLOGD("HandleLeftClick: {0}; Face: {1}; Stat: {2}",
 		a_BlockPos, a_BlockFace, a_Status
 	);
@@ -1371,6 +1411,11 @@ void cClientHandle::HandleLeftClick(Vector3i a_BlockPos, eBlockFace a_BlockFace,
 
 void cClientHandle::HandleBlockDigStarted(Vector3i a_BlockPos, eBlockFace a_BlockFace)
 {
+	if ((m_Player == nullptr) || (m_Player->GetWorld() == nullptr))
+	{
+		return;
+	}
+
 	if (m_Player->IsGameModeAdventure())
 	{
 		// Players in adventure mode can't destroy blocks
@@ -1441,6 +1486,11 @@ void cClientHandle::HandleBlockDigStarted(Vector3i a_BlockPos, eBlockFace a_Bloc
 
 void cClientHandle::HandleBlockDigFinished(Vector3i a_BlockPos, eBlockFace a_BlockFace)
 {
+	if ((m_Player == nullptr) || (m_Player->GetWorld() == nullptr))
+	{
+		return;
+	}
+
 	if (
 		!m_HasStartedDigging ||           // Hasn't received the DIG_STARTED packet
 		(m_LastDigBlockPos != a_BlockPos)  // DIG_STARTED has had different pos
@@ -1532,7 +1582,10 @@ void cClientHandle::FinishDigAnimation()
 		// End dig animation
 		m_BlockDigAnimStage = -1;
 		// It seems that 10 ends block animation
-		m_Player->GetWorld()->BroadcastBlockBreakAnimation(static_cast<UInt32>(m_UniqueID), m_LastDigBlockPos, 10, this);
+		if ((m_Player != nullptr) && (m_Player->GetWorld() != nullptr))
+		{
+			m_Player->GetWorld()->BroadcastBlockBreakAnimation(static_cast<UInt32>(m_UniqueID), m_LastDigBlockPos, 10, this);
+		}
 	}
 
 	m_LastDigBlockPos = s_IllegalPosition;
@@ -1557,6 +1610,11 @@ void cClientHandle::HandleRightClick(Vector3i a_BlockPos, eBlockFace a_BlockFace
 
 	Actions rejected by plugin will not lead to other attempts.
 	E.g., when opening a chest with a dirt in hand, if the plugin rejects opening the chest, the dirt will not be placed. */
+
+	if ((m_Player == nullptr) || (m_Player->GetWorld() == nullptr))
+	{
+		return;
+	}
 
 	if ((a_BlockFace == BLOCK_FACE_NONE) || !cChunkDef::IsValidHeight(a_BlockPos))
 	{
@@ -1660,6 +1718,11 @@ void cClientHandle::HandleRightClick(Vector3i a_BlockPos, eBlockFace a_BlockFace
 
 void cClientHandle::HandleChat(const AString & a_Message)
 {
+	if (m_Player == nullptr)
+	{
+		return;
+	}
+
 	if ((a_Message.size()) > MAX_CHAT_MSG_LENGTH)
 	{
 		LOGD("Player \"%s\" sent a chat message exceeding the maximum length - hacked client?", GetUsername().c_str());
@@ -1707,6 +1770,11 @@ void cClientHandle::HandleChat(const AString & a_Message)
 
 void cClientHandle::HandlePlayerLook(float a_Rotation, float a_Pitch, bool a_IsOnGround)
 {
+	if (m_Player == nullptr)
+	{
+		return;
+	}
+
 	m_Player->SetYaw        (a_Rotation);
 	m_Player->SetHeadYaw    (a_Rotation);
 	m_Player->SetPitch      (a_Pitch);
@@ -1719,6 +1787,11 @@ void cClientHandle::HandlePlayerLook(float a_Rotation, float a_Pitch, bool a_IsO
 
 void cClientHandle::HandlePlayerMove(Vector3d a_Pos, bool a_IsOnGround)
 {
+	if (m_Player == nullptr)
+	{
+		return;
+	}
+
 	const Vector3d OldPosition = GetPlayer()->GetPosition();
 	const auto PreviousIsOnGround = GetPlayer()->IsOnGround();
 
@@ -1785,6 +1858,11 @@ void cClientHandle::HandlePlayerMoveLook(Vector3d a_Pos, float a_Rotation, float
 
 void cClientHandle::HandleSlotSelected(Int16 a_SlotNum)
 {
+	if ((m_Player == nullptr) || (m_Player->GetWorld() == nullptr))
+	{
+		return;
+	}
+
 	m_Player->GetInventory().SetEquippedSlotNum(a_SlotNum);
 	m_Player->GetWorld()->BroadcastEntityEquipment(*m_Player, 0, m_Player->GetInventory().GetEquippedItem(), this);
 }
@@ -1795,6 +1873,11 @@ void cClientHandle::HandleSlotSelected(Int16 a_SlotNum)
 
 void cClientHandle::HandleSpectate(const cUUID & a_PlayerUUID)
 {
+	if ((m_Player == nullptr) || (m_Player->GetWorld() == nullptr))
+	{
+		return;
+	}
+
 	if (!m_Player->IsGameModeSpectator())
 	{
 		LOGD("Player \"%s\" tried to spectate when not in spectator mode - hacked client?", GetUsername().c_str());
@@ -1814,6 +1897,11 @@ void cClientHandle::HandleSpectate(const cUUID & a_PlayerUUID)
 
 void cClientHandle::HandleSprint(const bool a_IsSprinting)
 {
+	if (m_Player == nullptr)
+	{
+		return;
+	}
+
 	m_Player->SetSprint(a_IsSprinting);
 }
 
@@ -1823,6 +1911,11 @@ void cClientHandle::HandleSprint(const bool a_IsSprinting)
 
 void cClientHandle::HandleStartElytraFlight()
 {
+	if (m_Player == nullptr)
+	{
+		return;
+	}
+
 	m_Player->SetElytraFlight(true);
 }
 
@@ -1832,6 +1925,11 @@ void cClientHandle::HandleStartElytraFlight()
 
 void cClientHandle::HandleSteerVehicle(float a_Forward, float a_Sideways)
 {
+	if (m_Player == nullptr)
+	{
+		return;
+	}
+
 	m_Player->SteerVehicle(a_Forward, a_Sideways);
 }
 
@@ -1841,6 +1939,11 @@ void cClientHandle::HandleSteerVehicle(float a_Forward, float a_Sideways)
 
 void cClientHandle::HandleWindowClose(UInt8 a_WindowID)
 {
+	if (m_Player == nullptr)
+	{
+		return;
+	}
+
 	m_Player->CloseWindowIfID(static_cast<char>(a_WindowID));
 }
 
@@ -1850,6 +1953,11 @@ void cClientHandle::HandleWindowClose(UInt8 a_WindowID)
 
 void cClientHandle::HandleWindowClick(UInt8 a_WindowID, Int16 a_SlotNum, eClickAction a_ClickAction, const cItem & a_HeldItem)
 {
+	if (m_Player == nullptr)
+	{
+		return;
+	}
+
 	LOGD("WindowClick: WinID %d, SlotNum %d, action: %s, Item %s x %d",
 		a_WindowID, a_SlotNum, ClickActionToString(a_ClickAction),
 		ItemToString(a_HeldItem).c_str(), a_HeldItem.m_ItemCount
@@ -1875,6 +1983,11 @@ void cClientHandle::HandleUpdateSign(
 	const AString & a_Line3, const AString & a_Line4
 )
 {
+	if ((m_Player == nullptr) || (m_Player->GetWorld() == nullptr))
+	{
+		return;
+	}
+
 	constexpr size_t MaxSignLineLength = 384;
 	if (
 		(a_Line1.size() > MaxSignLineLength) ||
@@ -1900,6 +2013,11 @@ void cClientHandle::HandleUpdateSign(
 
 void cClientHandle::HandleUseEntity(UInt32 a_TargetEntityID, bool a_IsLeftClick)
 {
+	if ((m_Player == nullptr) || (m_Player->GetWorld() == nullptr))
+	{
+		return;
+	}
+
 	// TODO: Let plugins interfere via a hook
 
 	// If the player is a spectator, let him spectate
@@ -1971,6 +2089,11 @@ void cClientHandle::HandleUseEntity(UInt32 a_TargetEntityID, bool a_IsLeftClick)
 
 void cClientHandle::HandleUseItem(bool a_UsedMainHand)
 {
+	if ((m_Player == nullptr) || (m_Player->GetWorld() == nullptr))
+	{
+		return;
+	}
+
 	// Use the held item without targeting a block: eating, drinking, charging a bow, using buckets
 	// In version 1.8.x, this function shares the same packet id with HandleRightClick.
 	// In version >= 1.9, there is a new packet id for "Use Item".
@@ -2048,6 +2171,11 @@ void cClientHandle::HandleResourcePack(UInt8 a_Status)
 
 void cClientHandle::HandleRespawn(void)
 {
+	if (m_Player == nullptr)
+	{
+		return;
+	}
+
 	if (m_Player->GetHealth() > 0)
 	{
 		LOGD("Player \"%s\" tried to respawn while alive - hacked client?", GetUsername().c_str());
@@ -2125,6 +2253,11 @@ bool cClientHandle::HandleHandshake(const AString & a_Username)
 
 void cClientHandle::HandleLeaveBed()
 {
+	if ((m_Player == nullptr) || (m_Player->GetWorld() == nullptr))
+	{
+		return;
+	}
+
 	cChunkInterface Interface(m_Player->GetWorld()->GetChunkMap());
 	cBlockBedHandler::VacateBed(Interface, *m_Player);
 }
@@ -2135,6 +2268,11 @@ void cClientHandle::HandleLeaveBed()
 
 void cClientHandle::HandleUnmount(void)
 {
+	if (m_Player == nullptr)
+	{
+		return;
+	}
+
 	m_Player->Detach();
 }
 
@@ -2144,6 +2282,11 @@ void cClientHandle::HandleUnmount(void)
 
 void cClientHandle::HandleTabCompletion(const AString & a_Text)
 {
+	if ((m_Player == nullptr) || (m_Player->GetWorld() == nullptr))
+	{
+		return;
+	}
+
 	AStringVector Results;
 	// Get player name completions.
 	if (cRoot::Get()->GetServer()->ShouldAllowMultiWorldTabCompletion())
@@ -3376,6 +3519,11 @@ void cClientHandle::SendInitRecipes(UInt32 a_RecipeId)
 
 void cClientHandle::HandleCraftRecipe(UInt32 a_RecipeId)
 {
+	if (m_Player == nullptr)
+	{
+		return;
+	}
+
 	auto * Window = m_Player->GetWindow();
 	if (Window == nullptr)
 	{
@@ -3475,6 +3623,11 @@ void cClientHandle::SetViewDistance(int a_ViewDistance)
 {
 	m_RequestedViewDistance = a_ViewDistance;
 	LOGD("%s is requesting ViewDistance of %d!", GetUsername().c_str(), m_RequestedViewDistance);
+
+	if (m_Player == nullptr)
+	{
+		return;
+	}
 
 	cWorld * world = m_Player->GetWorld();
 	if (world != nullptr)

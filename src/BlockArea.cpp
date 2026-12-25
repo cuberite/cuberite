@@ -51,14 +51,14 @@ void InternalMergeBlocks(
 	UNUSED(a_DstSizeY);
 	for (int y = 0; y < a_SizeY; y++)
 	{
-		int SrcBaseY = (y + a_SrcOffY) * a_SrcSizeX * a_SrcSizeZ;
-		int DstBaseY = (y + a_DstOffY) * a_DstSizeX * a_DstSizeZ;
+		const size_t SrcBaseY = static_cast<size_t>(y + a_SrcOffY) * static_cast<size_t>(a_SrcSizeX) * static_cast<size_t>(a_SrcSizeZ);
+		const size_t DstBaseY = static_cast<size_t>(y + a_DstOffY) * static_cast<size_t>(a_DstSizeX) * static_cast<size_t>(a_DstSizeZ);
 		for (int z = 0; z < a_SizeZ; z++)
 		{
-			int SrcBaseZ = SrcBaseY + (z + a_SrcOffZ) * a_SrcSizeX;
-			int DstBaseZ = DstBaseY + (z + a_DstOffZ) * a_DstSizeX;
-			int SrcIdx = SrcBaseZ + a_SrcOffX;
-			int DstIdx = DstBaseZ + a_DstOffX;
+			const size_t SrcBaseZ = SrcBaseY + static_cast<size_t>(z + a_SrcOffZ) * static_cast<size_t>(a_SrcSizeX);
+			const size_t DstBaseZ = DstBaseY + static_cast<size_t>(z + a_DstOffZ) * static_cast<size_t>(a_DstSizeX);
+			size_t SrcIdx = SrcBaseZ + static_cast<size_t>(a_SrcOffX);
+			size_t DstIdx = DstBaseZ + static_cast<size_t>(a_DstOffX);
 			for (int x = 0; x < a_SizeX; x++)
 			{
 				if (MetasValid)
@@ -350,8 +350,10 @@ void cBlockArea::Create(int a_SizeX, int a_SizeY, int a_SizeZ, int a_DataTypes)
 	}
 
 	Clear();
-	SetSize(a_SizeX, a_SizeY, a_SizeZ, a_DataTypes);
-	Fill(a_DataTypes, E_BLOCK_AIR);
+	if (SetSize(a_SizeX, a_SizeY, a_SizeZ, a_DataTypes))
+	{
+		Fill(a_DataTypes, E_BLOCK_AIR);
+	}
 }
 
 
@@ -427,7 +429,14 @@ bool cBlockArea::IsValidRelCoords(const Vector3i & a_RelCoords) const
 
 bool cBlockArea::IsValidCoords(int a_BlockX, int a_BlockY, int a_BlockZ) const
 {
-	return IsValidRelCoords(a_BlockX - m_Origin.x, a_BlockY - m_Origin.y, a_BlockZ - m_Origin.z);
+	const Int64 RelX = static_cast<Int64>(a_BlockX) - static_cast<Int64>(m_Origin.x);
+	const Int64 RelY = static_cast<Int64>(a_BlockY) - static_cast<Int64>(m_Origin.y);
+	const Int64 RelZ = static_cast<Int64>(a_BlockZ) - static_cast<Int64>(m_Origin.z);
+	return (
+		(RelX >= 0) && (RelX < static_cast<Int64>(m_Size.x)) &&
+		(RelY >= 0) && (RelY < static_cast<Int64>(m_Size.y)) &&
+		(RelZ >= 0) && (RelZ < static_cast<Int64>(m_Size.z))
+	);
 }
 
 
@@ -436,7 +445,7 @@ bool cBlockArea::IsValidCoords(int a_BlockX, int a_BlockY, int a_BlockZ) const
 
 bool cBlockArea::IsValidCoords(const Vector3i & a_Coords) const
 {
-	return IsValidRelCoords(a_Coords - m_Origin);
+	return IsValidCoords(a_Coords.x, a_Coords.y, a_Coords.z);
 }
 
 
@@ -452,14 +461,27 @@ bool cBlockArea::Read(cForEachChunkProvider & a_ForEachChunkProvider, int a_MinB
 	ASSERT(a_MinBlockY <= a_MaxBlockY);
 	ASSERT(a_MinBlockZ <= a_MaxBlockZ);
 
-	// Include the Max coords:
-	a_MaxBlockX += 1;
-	a_MaxBlockY += 1;
-	a_MaxBlockZ += 1;
+	if ((a_MinBlockX > a_MaxBlockX) || (a_MinBlockY > a_MaxBlockY) || (a_MinBlockZ > a_MaxBlockZ))
+	{
+		return false;
+	}
+
+	// Compute inclusive dimensions in Int64 to prevent signed 32-bit overflow:
+	const Int64 SizeX64 = static_cast<Int64>(a_MaxBlockX) - static_cast<Int64>(a_MinBlockX) + 1;
+	const Int64 SizeY64 = static_cast<Int64>(a_MaxBlockY) - static_cast<Int64>(a_MinBlockY) + 1;
+	const Int64 SizeZ64 = static_cast<Int64>(a_MaxBlockZ) - static_cast<Int64>(a_MinBlockZ) + 1;
+	if (
+		(SizeX64 > static_cast<Int64>(FormalKernels::MAX_BLOCK_AREA_VOLUME)) ||
+		(SizeY64 > static_cast<Int64>(FormalKernels::MAX_BLOCK_AREA_VOLUME)) ||
+		(SizeZ64 > static_cast<Int64>(FormalKernels::MAX_BLOCK_AREA_VOLUME))
+	)
+	{
+		return false;
+	}
 
 	// Allocate the needed memory:
 	Clear();
-	if (!SetSize(a_MaxBlockX - a_MinBlockX, a_MaxBlockY - a_MinBlockY, a_MaxBlockZ - a_MinBlockZ, a_DataTypes))
+	if (!SetSize(static_cast<int>(SizeX64), static_cast<int>(SizeY64), static_cast<int>(SizeZ64), a_DataTypes))
 	{
 		return false;
 	}
@@ -876,6 +898,26 @@ void cBlockArea::FillRelCuboid(int a_MinRelX, int a_MaxRelX, int a_MinRelY, int 
 	NIBBLETYPE a_BlockLight, NIBBLETYPE a_BlockSkyLight
 )
 {
+	if ((m_Size.x <= 0) || (m_Size.y <= 0) || (m_Size.z <= 0))
+	{
+		return;
+	}
+	if (
+		(a_MinRelX > a_MaxRelX) || (a_MinRelY > a_MaxRelY) || (a_MinRelZ > a_MaxRelZ) ||
+		(a_MaxRelX < 0) || (a_MinRelX >= m_Size.x) ||
+		(a_MaxRelY < 0) || (a_MinRelY >= m_Size.y) ||
+		(a_MaxRelZ < 0) || (a_MinRelZ >= m_Size.z)
+	)
+	{
+		return;
+	}
+	a_MinRelX = std::max(a_MinRelX, 0);
+	a_MinRelY = std::max(a_MinRelY, 0);
+	a_MinRelZ = std::max(a_MinRelZ, 0);
+	a_MaxRelX = std::min(a_MaxRelX, m_Size.x - 1);
+	a_MaxRelY = std::min(a_MaxRelY, m_Size.y - 1);
+	a_MaxRelZ = std::min(a_MaxRelZ, m_Size.z - 1);
+
 	if ((a_DataTypes & GetDataTypes()) != a_DataTypes)
 	{
 		LOGWARNING("%s: requested datatypes that are not present in the BlockArea object, trimming those away (req 0x%x, stor 0x%x)",
@@ -922,7 +964,27 @@ void cBlockArea::FillRelCuboid(int a_MinRelX, int a_MaxRelX, int a_MinRelY, int 
 		}
 		else
 		{
-			m_BlockEntities->clear();
+			for (auto itr = m_BlockEntities->begin(); itr != m_BlockEntities->end();)
+			{
+				if (itr->second == nullptr)
+				{
+					itr = m_BlockEntities->erase(itr);
+					continue;
+				}
+				const auto & Pos = itr->second->GetPos();
+				if (
+					(Pos.x >= a_MinRelX) && (Pos.x <= a_MaxRelX) &&
+					(Pos.y >= a_MinRelY) && (Pos.y <= a_MaxRelY) &&
+					(Pos.z >= a_MinRelZ) && (Pos.z <= a_MaxRelZ)
+				)
+				{
+					itr = m_BlockEntities->erase(itr);
+				}
+				else
+				{
+					++itr;
+				}
+			}
 		}
 	}
 }
@@ -953,18 +1015,18 @@ void cBlockArea::RelLine(int a_RelX1, int a_RelY1, int a_RelZ1, int a_RelX2, int
 	NIBBLETYPE a_BlockLight, NIBBLETYPE a_BlockSkyLight
 )
 {
-	// Bresenham-3D algorithm for drawing lines:
-	int dx = abs(a_RelX2 - a_RelX1);
-	int dy = abs(a_RelY2 - a_RelY1);
-	int dz = abs(a_RelZ2 - a_RelZ1);
-	int sx = (a_RelX1 < a_RelX2) ? 1 : -1;
-	int sy = (a_RelY1 < a_RelY2) ? 1 : -1;
-	int sz = (a_RelZ1 < a_RelZ2) ? 1 : -1;
+	// Bresenham-3D algorithm for drawing lines (use Int64 deltas to avoid INT_MIN / signed subtraction overflow):
+	const Int64 dx = std::abs(static_cast<Int64>(a_RelX2) - static_cast<Int64>(a_RelX1));
+	const Int64 dy = std::abs(static_cast<Int64>(a_RelY2) - static_cast<Int64>(a_RelY1));
+	const Int64 dz = std::abs(static_cast<Int64>(a_RelZ2) - static_cast<Int64>(a_RelZ1));
+	const int sx = (a_RelX1 < a_RelX2) ? 1 : -1;
+	const int sy = (a_RelY1 < a_RelY2) ? 1 : -1;
+	const int sz = (a_RelZ1 < a_RelZ2) ? 1 : -1;
 
 	if (dx >= std::max(dy, dz))  // x dominant
 	{
-		int yd = dy - dx / 2;
-		int zd = dz - dx / 2;
+		Int64 yd = dy - dx / 2;
+		Int64 zd = dz - dx / 2;
 
 		for (;;)
 		{
@@ -995,8 +1057,8 @@ void cBlockArea::RelLine(int a_RelX1, int a_RelY1, int a_RelZ1, int a_RelX2, int
 	}
 	else if (dy >= std::max(dx, dz))  // y dominant
 	{
-		int xd = dx - dy / 2;
-		int zd = dz - dy / 2;
+		Int64 xd = dx - dy / 2;
+		Int64 zd = dz - dy / 2;
 
 		for (;;)
 		{
@@ -1029,8 +1091,8 @@ void cBlockArea::RelLine(int a_RelX1, int a_RelY1, int a_RelZ1, int a_RelX2, int
 	{
 		// z dominant
 		ASSERT(dz >= std::max(dx, dy));
-		int xd = dx - dz / 2;
-		int yd = dy - dz / 2;
+		Int64 xd = dx - dz / 2;
+		Int64 yd = dy - dz / 2;
 
 		for (;;)
 		{
@@ -1128,7 +1190,7 @@ void cBlockArea::RotateCCW(void)
 			auto newX = be->GetPosZ();
 			auto newY = be->GetPosY();
 			auto newZ = m_Size.x - be->GetPosX() - 1;
-			auto newIdx = newX + newZ * m_Size.z + newY * m_Size.x * m_Size.z;
+			auto newIdx = MakeIndexForSize({ newX, newY, newZ }, { m_Size.z, m_Size.y, m_Size.x });
 			be->SetPos({newX, newY, newZ});
 			m_BlockEntities->emplace(newIdx, std::move(be));
 		}
@@ -1188,7 +1250,7 @@ void cBlockArea::RotateCW(void)
 			auto newX = m_Size.z - be->GetPosZ() - 1;
 			auto newY = be->GetPosY();
 			auto newZ = be->GetPosX();
-			auto newIdx = newX + newZ * m_Size.z + newY * m_Size.x * m_Size.z;
+			auto newIdx = MakeIndexForSize({ newX, newY, newZ }, { m_Size.z, m_Size.y, m_Size.x });
 			be->SetPos({newX, newY, newZ});
 			m_BlockEntities->emplace(newIdx, std::move(be));
 		}
@@ -1420,7 +1482,7 @@ void cBlockArea::RotateCCWNoMeta(void)
 			auto newX = be->GetPosZ();
 			auto newY = be->GetPosY();
 			auto newZ = m_Size.x - be->GetPosX() - 1;
-			auto newIdx = newX + newZ * m_Size.z + newY * m_Size.x * m_Size.z;
+			auto newIdx = MakeIndexForSize({ newX, newY, newZ }, { m_Size.z, m_Size.y, m_Size.x });
 			be->SetPos({newX, newY, newZ});
 			m_BlockEntities->emplace(newIdx, std::move(be));
 		}
@@ -1481,7 +1543,7 @@ void cBlockArea::RotateCWNoMeta(void)
 			auto newX = m_Size.z - be->GetPosZ() - 1;
 			auto newY = be->GetPosY();
 			auto newZ = be->GetPosX();
-			auto newIdx = newX + newZ * m_Size.z + newY * m_Size.x * m_Size.z;
+			auto newIdx = MakeIndexForSize({ newX, newY, newZ }, { m_Size.z, m_Size.y, m_Size.x });
 			be->SetPos({newX, newY, newZ});
 			m_BlockEntities->emplace(newIdx, std::move(be));
 		}
@@ -1935,6 +1997,18 @@ cCuboid cBlockArea::GetBounds(void) const
 
 
 
+int cBlockArea::GetVolume(void) const
+{
+	const auto BlockCount = GetBlockCount();
+	return (BlockCount > static_cast<size_t>(std::numeric_limits<int>::max()))
+		? std::numeric_limits<int>::max()
+		: static_cast<int>(BlockCount);
+}
+
+
+
+
+
 size_t cBlockArea::CountNonAirBlocks(void) const
 {
 	// Check if blocktypes are valid:
@@ -2202,7 +2276,12 @@ size_t cBlockArea::MakeIndexForSize(Vector3i a_RelPos, Vector3i a_Size)
 	ASSERT(a_RelPos.z >= 0);
 	ASSERT(a_RelPos.z < a_Size.z);
 
-	return static_cast<size_t>(a_RelPos.x + a_RelPos.z * a_Size.x + a_RelPos.y * a_Size.x * a_Size.z);
+	const auto X = static_cast<size_t>(a_RelPos.x);
+	const auto Y = static_cast<size_t>(a_RelPos.y);
+	const auto Z = static_cast<size_t>(a_RelPos.z);
+	const auto SizeX = static_cast<size_t>(a_Size.x);
+	const auto SizeZ = static_cast<size_t>(a_Size.z);
+	return X + (Z * SizeX) + (Y * SizeX * SizeZ);
 }
 
 
@@ -2309,7 +2388,8 @@ void cBlockArea::CropBlockTypes(int a_AddMinX, int a_SubMaxX, int a_AddMinY, int
 	int NewSizeX = GetSizeX() - a_AddMinX - a_SubMaxX;
 	int NewSizeY = GetSizeY() - a_AddMinY - a_SubMaxY;
 	int NewSizeZ = GetSizeZ() - a_AddMinZ - a_SubMaxZ;
-	BLOCKARRAY NewBlockTypes{ new BLOCKTYPE[ToUnsigned(NewSizeX * NewSizeY * NewSizeZ)] };
+	const size_t BlockCount = static_cast<size_t>(NewSizeX) * static_cast<size_t>(NewSizeY) * static_cast<size_t>(NewSizeZ);
+	BLOCKARRAY NewBlockTypes{ new BLOCKTYPE[BlockCount] };
 	size_t idx = 0;
 	for (int y = 0; y < NewSizeY; y++)
 	{
@@ -2334,7 +2414,8 @@ void cBlockArea::CropNibbles(NIBBLEARRAY & a_Array, int a_AddMinX, int a_SubMaxX
 	int NewSizeX = GetSizeX() - a_AddMinX - a_SubMaxX;
 	int NewSizeY = GetSizeY() - a_AddMinY - a_SubMaxY;
 	int NewSizeZ = GetSizeZ() - a_AddMinZ - a_SubMaxZ;
-	NIBBLEARRAY NewNibbles{ new NIBBLETYPE[ToUnsigned(NewSizeX * NewSizeY * NewSizeZ)] };
+	const size_t BlockCount = static_cast<size_t>(NewSizeX) * static_cast<size_t>(NewSizeY) * static_cast<size_t>(NewSizeZ);
+	NIBBLEARRAY NewNibbles{ new NIBBLETYPE[BlockCount] };
 	size_t idx = 0;
 	for (int y = 0; y < NewSizeY; y++)
 	{
@@ -2479,18 +2560,33 @@ void cBlockArea::MergeByStrategy(const cBlockArea & a_Src, int a_RelX, int a_Rel
 		return;
 	}
 
-	// Dst is *this, Src is a_Src
-	int SrcOffX = std::max(0, -a_RelX);  // Offset in Src where to start reading
-	int DstOffX = std::max(0,  a_RelX);  // Offset in Dst where to start writing
-	int SizeX   = std::min(a_Src.GetSizeX() - SrcOffX, GetSizeX() - DstOffX);  // How many blocks to copy
+	// Dst is *this, Src is a_Src (compute offsets in Int64 to avoid -INT_MIN and subtraction UB):
+	const Int64 SrcOffX64 = std::max<Int64>(0, -static_cast<Int64>(a_RelX));  // Offset in Src where to start reading
+	const Int64 DstOffX64 = std::max<Int64>(0,  static_cast<Int64>(a_RelX));  // Offset in Dst where to start writing
+	const Int64 SizeX64   = std::min<Int64>(static_cast<Int64>(a_Src.GetSizeX()) - SrcOffX64, static_cast<Int64>(GetSizeX()) - DstOffX64);
 
-	int SrcOffY = std::max(0, -a_RelY);  // Offset in Src where to start reading
-	int DstOffY = std::max(0,  a_RelY);  // Offset in Dst where to start writing
-	int SizeY   = std::min(a_Src.GetSizeY() - SrcOffY, GetSizeY() - DstOffY);  // How many blocks to copy
+	const Int64 SrcOffY64 = std::max<Int64>(0, -static_cast<Int64>(a_RelY));  // Offset in Src where to start reading
+	const Int64 DstOffY64 = std::max<Int64>(0,  static_cast<Int64>(a_RelY));  // Offset in Dst where to start writing
+	const Int64 SizeY64   = std::min<Int64>(static_cast<Int64>(a_Src.GetSizeY()) - SrcOffY64, static_cast<Int64>(GetSizeY()) - DstOffY64);
 
-	int SrcOffZ = std::max(0, -a_RelZ);  // Offset in Src where to start reading
-	int DstOffZ = std::max(0,  a_RelZ);  // Offset in Dst where to start writing
-	int SizeZ   = std::min(a_Src.GetSizeZ() - SrcOffZ, GetSizeZ() - DstOffZ);  // How many blocks to copy
+	const Int64 SrcOffZ64 = std::max<Int64>(0, -static_cast<Int64>(a_RelZ));  // Offset in Src where to start reading
+	const Int64 DstOffZ64 = std::max<Int64>(0,  static_cast<Int64>(a_RelZ));  // Offset in Dst where to start writing
+	const Int64 SizeZ64   = std::min<Int64>(static_cast<Int64>(a_Src.GetSizeZ()) - SrcOffZ64, static_cast<Int64>(GetSizeZ()) - DstOffZ64);
+
+	if ((SizeX64 <= 0) || (SizeY64 <= 0) || (SizeZ64 <= 0))
+	{
+		return;
+	}
+
+	const int SrcOffX = static_cast<int>(SrcOffX64);
+	const int DstOffX = static_cast<int>(DstOffX64);
+	const int SizeX   = static_cast<int>(SizeX64);
+	const int SrcOffY = static_cast<int>(SrcOffY64);
+	const int DstOffY = static_cast<int>(DstOffY64);
+	const int SizeY   = static_cast<int>(SizeY64);
+	const int SrcOffZ = static_cast<int>(SrcOffZ64);
+	const int DstOffZ = static_cast<int>(DstOffZ64);
+	const int SizeZ   = static_cast<int>(SizeZ64);
 
 	[&]
 	{
@@ -2658,12 +2754,16 @@ void cBlockArea::MergeBlockEntities(int a_RelX, int a_RelY, int a_RelZ, const cB
 		}
 
 		// Copy a BE from a_Src, if it exists there:
-		auto srcX = x + a_RelX;
-		auto srcY = y + a_RelY;
-		auto srcZ = z + a_RelZ;
-		if (a_Src.IsValidRelCoords(srcX, srcY, srcZ))
+		const Int64 srcX = static_cast<Int64>(x) + static_cast<Int64>(a_RelX);
+		const Int64 srcY = static_cast<Int64>(y) + static_cast<Int64>(a_RelY);
+		const Int64 srcZ = static_cast<Int64>(z) + static_cast<Int64>(a_RelZ);
+		if (
+			(srcX >= 0) && (srcX < static_cast<Int64>(a_Src.GetSizeX())) &&
+			(srcY >= 0) && (srcY < static_cast<Int64>(a_Src.GetSizeY())) &&
+			(srcZ >= 0) && (srcZ < static_cast<Int64>(a_Src.GetSizeZ()))
+		)
 		{
-			auto srcIdx = a_Src.MakeIndex(srcX, srcY, srcZ);
+			auto srcIdx = a_Src.MakeIndex(static_cast<int>(srcX), static_cast<int>(srcY), static_cast<int>(srcZ));
 			auto itrSrc = a_Src.m_BlockEntities->find(srcIdx);
 			if ((itrSrc != a_Src.m_BlockEntities->end()) && (itrSrc->second != nullptr))
 			{

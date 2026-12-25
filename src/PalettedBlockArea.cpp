@@ -1,5 +1,6 @@
 #include "Globals.h"
 #include "PalettedBlockArea.h"
+#include "FormalKernels.h"
 
 
 
@@ -24,15 +25,16 @@ PalettedBlockArea PalettedBlockArea::createFilled(Vector3i aSize, const AString 
 		throw std::invalid_argument("PalettedBlockArea size must be positive");
 	}
 
-	PalettedBlockArea res;
-	auto numBlocks = static_cast<UInt64>(aSize.x) * static_cast<UInt64>(aSize.y) * static_cast<UInt64>(aSize.z);
-	if (numBlocks >= std::numeric_limits<UInt32>::max())
+	size_t numBlocks = 0;
+	if (!FormalKernels::CheckBlockAreaDimensions(aSize.x, aSize.y, aSize.z, numBlocks))
 	{
-		// We use 32-bit indices in some functions (for ARM speed), so we need the entire area to fit into UInt32
+		// Enforce the same 64M block volume cap as cBlockArea to prevent OOM and integer overflow
 		throw std::runtime_error("Size is too large");
 	}
+
+	PalettedBlockArea res;
 	res.mSize = aSize;
-	res.mBlocks.resize(static_cast<size_t>(numBlocks));
+	res.mBlocks.resize(numBlocks);
 	res.fill(aBlockTypeName, aBlockState);
 	return res;
 }
@@ -202,28 +204,28 @@ void PalettedBlockArea::paste(const PalettedBlockArea & aSrc, const cCuboid & aS
 	auto paletteTransform = mPalette.createTransformMapAddMissing(aSrc.mPalette);
 
 	// Copy the data:
-	UInt32 srcStrideY = static_cast<UInt32>(aSrc.size().x * aSrc.size().z);
-	UInt32 srcStrideZ = static_cast<UInt32>(aSrc.size().x);
-	UInt32 dstStrideY = static_cast<UInt32>(mSize.x * mSize.z);
-	UInt32 dstStrideZ = static_cast<UInt32>(mSize.x);
-	UInt32 minX = static_cast<UInt32>(srcCuboid.p1.x);
-	UInt32 maxX = static_cast<UInt32>(srcCuboid.p2.x);
-	UInt32 minY = static_cast<UInt32>(srcCuboid.p1.y);
-	UInt32 maxY = static_cast<UInt32>(srcCuboid.p2.y);
-	UInt32 minZ = static_cast<UInt32>(srcCuboid.p1.z);
-	UInt32 maxZ = static_cast<UInt32>(srcCuboid.p2.z);
-	UInt32 dstX = static_cast<UInt32>(dstOrigin.x);
-	UInt32 dstY = static_cast<UInt32>(dstOrigin.y);
-	UInt32 dstZ = static_cast<UInt32>(dstOrigin.z);
-	for (UInt32 y = minY; y < maxY; ++y)
+	const size_t srcStrideZ = static_cast<size_t>(aSrc.size().x);
+	const size_t srcStrideY = srcStrideZ * static_cast<size_t>(aSrc.size().z);
+	const size_t dstStrideZ = static_cast<size_t>(mSize.x);
+	const size_t dstStrideY = dstStrideZ * static_cast<size_t>(mSize.z);
+	const size_t minX = static_cast<size_t>(srcCuboid.p1.x);
+	const size_t maxX = static_cast<size_t>(srcCuboid.p2.x);
+	const size_t minY = static_cast<size_t>(srcCuboid.p1.y);
+	const size_t maxY = static_cast<size_t>(srcCuboid.p2.y);
+	const size_t minZ = static_cast<size_t>(srcCuboid.p1.z);
+	const size_t maxZ = static_cast<size_t>(srcCuboid.p2.z);
+	const size_t dstX = static_cast<size_t>(dstOrigin.x);
+	const size_t dstY = static_cast<size_t>(dstOrigin.y);
+	const size_t dstZ = static_cast<size_t>(dstOrigin.z);
+	for (size_t y = minY; y < maxY; ++y)
 	{
-		UInt32 srcOfsY = y * srcStrideY;
-		UInt32 dstOfsY = (y - minY + dstY) * dstStrideY;
-		for (UInt32 z = minZ; z < maxZ; ++z)
+		const size_t srcOfsY = y * srcStrideY;
+		const size_t dstOfsY = (y - minY + dstY) * dstStrideY;
+		for (size_t z = minZ; z < maxZ; ++z)
 		{
-			UInt32 srcOfs = srcOfsY + z * srcStrideZ + minX;
-			UInt32 dstOfs = dstOfsY + (z - minZ + dstZ) * dstStrideZ + dstX;
-			for (UInt32 x = minX; x < maxX; ++x)
+			size_t srcOfs = srcOfsY + z * srcStrideZ + minX;
+			size_t dstOfs = dstOfsY + (z - minZ + dstZ) * dstStrideZ + dstX;
+			for (size_t x = minX; x < maxX; ++x)
 			{
 				mBlocks[dstOfs] = paletteTransform[aSrc.mBlocks[srcOfs]];
 				srcOfs += 1;
@@ -251,28 +253,28 @@ void PalettedBlockArea::crop(const cCuboid & aArea)
 	}
 
 	// Copy the data in-place (dstOfs <= srcOfs holds because dst strides <= src strides and minX, minY, minZ >= 0):
-	UInt32 srcStrideY = static_cast<UInt32>(size().x * size().z);
-	UInt32 srcStrideZ = static_cast<UInt32>(size().x);
-	UInt32 newSizeX = static_cast<UInt32>(area.DifX());
-	UInt32 newSizeY = static_cast<UInt32>(area.DifY());
-	UInt32 newSizeZ = static_cast<UInt32>(area.DifZ());
-	UInt32 dstStrideY = newSizeX * newSizeZ;
-	UInt32 dstStrideZ = newSizeX;
-	UInt32 minX = static_cast<UInt32>(area.p1.x);
-	UInt32 maxX = static_cast<UInt32>(area.p2.x);
-	UInt32 minY = static_cast<UInt32>(area.p1.y);
-	UInt32 maxY = static_cast<UInt32>(area.p2.y);
-	UInt32 minZ = static_cast<UInt32>(area.p1.z);
-	UInt32 maxZ = static_cast<UInt32>(area.p2.z);
-	for (UInt32 y = minY; y < maxY; ++y)
+	const size_t srcStrideZ = static_cast<size_t>(size().x);
+	const size_t srcStrideY = srcStrideZ * static_cast<size_t>(size().z);
+	const size_t newSizeX = static_cast<size_t>(area.DifX());
+	const size_t newSizeY = static_cast<size_t>(area.DifY());
+	const size_t newSizeZ = static_cast<size_t>(area.DifZ());
+	const size_t dstStrideZ = newSizeX;
+	const size_t dstStrideY = newSizeX * newSizeZ;
+	const size_t minX = static_cast<size_t>(area.p1.x);
+	const size_t maxX = static_cast<size_t>(area.p2.x);
+	const size_t minY = static_cast<size_t>(area.p1.y);
+	const size_t maxY = static_cast<size_t>(area.p2.y);
+	const size_t minZ = static_cast<size_t>(area.p1.z);
+	const size_t maxZ = static_cast<size_t>(area.p2.z);
+	for (size_t y = minY; y < maxY; ++y)
 	{
-		UInt32 srcOfsY = y * srcStrideY;
-		UInt32 dstOfsY = (y - minY) * dstStrideY;
-		for (UInt32 z = minZ; z < maxZ; ++z)
+		const size_t srcOfsY = y * srcStrideY;
+		const size_t dstOfsY = (y - minY) * dstStrideY;
+		for (size_t z = minZ; z < maxZ; ++z)
 		{
-			UInt32 srcOfs = srcOfsY + z * srcStrideZ + minX;
-			UInt32 dstOfs = dstOfsY + (z - minZ) * dstStrideZ;
-			for (UInt32 x = minX; x < maxX; ++x)
+			size_t srcOfs = srcOfsY + z * srcStrideZ + minX;
+			size_t dstOfs = dstOfsY + (z - minZ) * dstStrideZ;
+			for (size_t x = minX; x < maxX; ++x)
 			{
 				mBlocks[dstOfs] = mBlocks[srcOfs];
 				srcOfs += 1;
@@ -282,15 +284,20 @@ void PalettedBlockArea::crop(const cCuboid & aArea)
 	}
 
 	mSize = Vector3i(static_cast<int>(newSizeX), static_cast<int>(newSizeY), static_cast<int>(newSizeZ));
-	mBlocks.resize(static_cast<size_t>(dstStrideY) * static_cast<size_t>(newSizeY));
+	mBlocks.resize(dstStrideY * newSizeY);
 }
 
 
 
 
 
-UInt32 PalettedBlockArea::positionToIndex(Vector3i aPos) const
+size_t PalettedBlockArea::positionToIndex(Vector3i aPos) const
 {
 	ASSERT(isPositionValid(aPos));
-	return static_cast<UInt32>(aPos.x + aPos.z * mSize.x + aPos.y * mSize.x * mSize.z);
+	const size_t x = static_cast<size_t>(aPos.x);
+	const size_t y = static_cast<size_t>(aPos.y);
+	const size_t z = static_cast<size_t>(aPos.z);
+	const size_t sizeX = static_cast<size_t>(mSize.x);
+	const size_t sizeZ = static_cast<size_t>(mSize.z);
+	return x + (z * sizeX) + (y * sizeX * sizeZ);
 }

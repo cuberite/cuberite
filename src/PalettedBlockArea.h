@@ -110,5 +110,5 @@ protected:
 
 	/** Converts the position to index in mBlocks.
 	This may be removed later on when optimizing the RAM usage of this class by compressing low-palette-count PBAs. */
-	UInt32 positionToIndex(Vector3i aPos) const;
+	size_t positionToIndex(Vector3i aPos) const;
 };

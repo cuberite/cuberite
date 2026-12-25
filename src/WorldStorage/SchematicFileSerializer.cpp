@@ -8,7 +8,19 @@
 #include <stdexcept>
 #include "FastNBT.h"
 #include "SchematicFileSerializer.h"
+#include "../OSSupport/File.h"
 #include "../OSSupport/GZipFile.h"
+
+
+
+
+
+namespace
+{
+	/** Allow up to 192 MiB uncompressed schematic NBT so legitimate 32M-64M block schematics
+	(matching FormalKernels::MAX_BLOCK_AREA_VOLUME = 64M, with both Blocks and Data arrays) can decompress. */
+	static constexpr size_t MAX_SCHEMATIC_EXTRACT_SIZE = 192 * 1024 * 1024;
+}
 
 
 
@@ -19,7 +31,10 @@
 
 void cSchematicFileSerializer::LoadFromSchematicFile(cBlockArea & a_BlockArea, const std::string & a_FileName)
 {
-	const auto Data = GZipFile::ReadRestOfFile(a_FileName);
+	InputFileStream File(a_FileName, InputFileStream::binary);
+	const std::string Input{ std::istreambuf_iterator<char>(File), std::istreambuf_iterator<char>() };
+	const ContiguousByteBufferView RawData{ reinterpret_cast<const std::byte *>(Input.data()), Input.size() };
+	const auto Data = Compression::Extractor().ExtractGZip(RawData, MAX_SCHEMATIC_EXTRACT_SIZE);
 	const cParsedNBT NBT(Data.GetView());
 
 	if (!NBT.IsValid())
@@ -36,7 +51,7 @@ void cSchematicFileSerializer::LoadFromSchematicFile(cBlockArea & a_BlockArea, c
 
 void cSchematicFileSerializer::LoadFromSchematicString(cBlockArea & a_BlockArea, const ContiguousByteBufferView a_SchematicData)
 {
-	const auto Extracted = Compression::Extractor().ExtractGZip(a_SchematicData);
+	const auto Extracted = Compression::Extractor().ExtractGZip(a_SchematicData, MAX_SCHEMATIC_EXTRACT_SIZE);
 	const cParsedNBT NBT(Extracted.GetView());
 
 	if (!NBT.IsValid())
