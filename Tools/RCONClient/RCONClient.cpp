@@ -120,7 +120,11 @@ bool cRCONPacketizer::ReceiveResponse(void)
 			);
 			return false;
 		}
-		Buffer.Write(buf, NumReceived);
+		if (!Buffer.Write(buf, NumReceived))
+		{
+			fprintf(stderr, "RCON response buffer overflow. Aborting.\n");
+			return false;
+		}
 		Buffer.ResetRead();
 
 		// Check if the buffer contains the full packet:
@@ -131,7 +135,13 @@ bool cRCONPacketizer::ReceiveResponse(void)
 		}
 		int PacketSize;
 		VERIFY(Buffer.ReadLEInt(PacketSize));
-		if (!Buffer.CanReadBytes(PacketSize))
+		// Buffer capacity is 65536 bytes including the 4-byte length prefix, so max PacketSize is 65532:
+		if ((PacketSize < 10) || (PacketSize > 65532))
+		{
+			fprintf(stderr, "The server returned an invalid packet size: %d. Aborting.\n", PacketSize);
+			return false;
+		}
+		if (!Buffer.CanReadBytes(static_cast<size_t>(PacketSize)))
 		{
 			// The packet is not complete yet
 			continue;
