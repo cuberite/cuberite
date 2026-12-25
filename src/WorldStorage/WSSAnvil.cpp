@@ -3955,17 +3955,8 @@ bool cWSSAnvil::cMCAFile::GetChunkData(const cChunkCoords & a_Chunk, ContiguousB
 		return false;
 	}
 
-	int LocalX = a_Chunk.m_ChunkX % 32;
-	if (LocalX < 0)
-	{
-		LocalX = 32 + LocalX;
-	}
-	int LocalZ = a_Chunk.m_ChunkZ % 32;
-	if (LocalZ < 0)
-	{
-		LocalZ = 32 + LocalZ;
-	}
-	unsigned ChunkLocation = ntohl(m_Header[LocalX + 32 * LocalZ]);
+	const int LocalIdx = FormalKernels::ComputeAnvilLocalIndex(a_Chunk.m_ChunkX, a_Chunk.m_ChunkZ);
+	unsigned ChunkLocation = ntohl(m_Header[LocalIdx]);
 	unsigned ChunkOffset = ChunkLocation >> 8;
 	unsigned SectorCount = ChunkLocation & 0xff;
 	if ((ChunkOffset < 2) || (SectorCount == 0))
