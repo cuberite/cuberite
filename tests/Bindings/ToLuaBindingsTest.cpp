@@ -277,7 +277,7 @@ static void TestClassRegistrationAndMethods(void)
 	});
 	VerifyClassMembersInLua(Lua, "cTestBase", {
 		"new", "GetBaseTag", "GetValue", "SetValue",
-		"VirtualValue", "ConstNoexceptValue",
+		"VirtualValue", "ConstNoexceptValue", "MutableNoexceptInc", "ConstexprDoubled",
 		"AcceptsBase", "AcceptsBasePtr", "AcceptsInt", "AcceptsDouble", "AcceptsUInt8", "AcceptsString",
 	});
 	VerifyClassMembersInLua(Lua, "cTestMid", {
@@ -435,6 +435,9 @@ static void TestInheritanceAndToluaSuper(void)
 		local l = cTestLeaf(30)
 
 		assert(b:GetBaseTag() == 100 and b:VirtualValue() == 1 and b:ConstNoexceptValue(5) == 15)
+		assert(b:MutableNoexceptInc(7) == 17 and b:GetValue() == 17)
+		assert(b:ConstexprDoubled(21) == 42)
+		b:SetValue(10)
 		assert(m:GetBaseTag() == 100 and m:GetMidTag() == 200 and m:VirtualValue() == 2 and m:ConstNoexceptValue(5) == 25)
 		assert(l:GetBaseTag() == 100 and l:GetMidTag() == 200 and l:GetLeafTag() == 300 and l:VirtualValue() == 3 and l:ConstNoexceptValue(5) == 35)
 

@@ -16,7 +16,7 @@ class cTestBase
 public:
 	cTestBase(void) : m_Value(10) {}
 	explicit cTestBase(int a_Value) : m_Value(a_Value) {}
-	virtual ~cTestBase(void) {}
+	virtual ~cTestBase(void) = default;
 
 	int GetBaseTag(void) const { return 100; }
 	int GetValue(void) const { return m_Value; }
@@ -24,6 +24,8 @@ public:
 
 	virtual int VirtualValue(void) const { return 1; }
 	int ConstNoexceptValue(int a_Delta) const noexcept { return m_Value + a_Delta; }
+	int MutableNoexceptInc(int a_Delta) noexcept { m_Value += a_Delta; return m_Value; }
+	[[nodiscard]] constexpr int ConstexprDoubled(int a_X) const noexcept { return a_X * 2; }
 
 	int AcceptsBase(const cTestBase & a_Other) const { return m_Value + a_Other.VirtualValue(); }
 	int AcceptsBasePtr(cTestBase * a_Other) const { return (a_Other != nullptr) ? a_Other->VirtualValue() : -1; }

@@ -152,7 +152,9 @@ target_link_libraries(FuzzDepLibevent PRIVATE event_core_static event_extra_stat
 # 8. FuzzDepToLua
 # tolualib keeps all DEP_FUZZ_COMPILE_FLAGS (including float-cast-overflow);
 # -fno-sanitize=float-cast-overflow remains scoped to lualib PRIVATE above.
+# FUZZ_TOLUA_UNSAFE_PROBES=1 enables all previously crashing lib/tolua++ runtime probes.
 add_dep_fuzzer(FuzzDepToLua FuzzDepToLua.cpp)
+target_compile_definitions(FuzzDepToLua PRIVATE FUZZ_TOLUA_UNSAFE_PROBES=1)
 target_include_directories(FuzzDepToLua PRIVATE
 	"${CUBERITE_ROOT}/lib/tolua++/include"
 	"${CUBERITE_ROOT}/lib/lua/src"

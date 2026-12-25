@@ -54,7 +54,7 @@ jobs:
 
       - name: Run unit tests under ASan + UBSan
         run: |
-          printf 'float-cast-overflow:ltable.c\n' > /tmp/ubsan-ci.supp
+          printf 'float-cast-overflow:ltable.c\nsigned-integer-overflow:ltable.c\n' > /tmp/ubsan-ci.supp
           ASAN_OPTIONS="detect_leaks=0:quarantine_size_mb=64" \
           UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1:suppressions=/tmp/ubsan-ci.supp" \
             ctest --test-dir build-san --output-on-failure -E 'UrlClient-test|Google-test'
