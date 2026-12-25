@@ -69,7 +69,12 @@ cProtocol_1_8_0::cProtocol_1_8_0(cClientHandle * a_Client, const AString & a_Ser
 	Super(a_Client),
 	m_State(a_State),
 	m_ServerAddress(a_ServerAddress),
-	m_IsEncrypted(false)
+	m_IsDecryptorEnabled(false),
+	m_IsEncryptorEnabled(false),
+	m_HasReceivedStatusRequest(false),
+	m_HasReceivedStatusPing(false),
+	m_HasReceivedLoginStart(false),
+	m_HasReceivedEncryptionResponse(false)
 {
 	AStringVector Params;
 	SplitZeroTerminatedStrings(a_ServerAddress, Params);
@@ -83,7 +88,7 @@ cProtocol_1_8_0::cProtocol_1_8_0(cClientHandle * a_Client, const AString & a_Ser
 			LOGD("Forge client connected!");
 			m_Client->SetIsForgeClient();
 		}
-		else if (Params.size() == 4)
+		else if ((Params.size() == 4) && (m_State == State::Login))
 		{
 			if (cRoot::Get()->GetServer()->ShouldAllowBungeeCord())
 			{
@@ -94,7 +99,13 @@ cProtocol_1_8_0::cProtocol_1_8_0(cClientHandle * a_Client, const AString & a_Ser
 				LOGD("Player at %s connected via BungeeCord", Params[1].c_str());
 
 				cUUID UUID;
-				UUID.FromString(Params[2]);
+				if (!UUID.FromString(Params[2]) || UUID.IsNil())
+				{
+					LOGWARNING("Invalid BungeeCord UUID '%s' from %s", Params[2].c_str(), a_Client->GetIPString().c_str());
+					m_Client->Kick("Invalid BungeeCord forwarding data");
+					m_Client->Destroy();
+					return;
+				}
 
 				Json::Value root;
 				if (!JsonUtils::ParseString(Params[3], root))
@@ -144,7 +155,7 @@ cProtocol_1_8_0::cProtocol_1_8_0(cClientHandle * a_Client, const AString & a_Ser
 
 void cProtocol_1_8_0::DataReceived(cByteBuffer & a_Buffer, ContiguousByteBuffer & a_Data)
 {
-	if (m_IsEncrypted)
+	if (m_IsDecryptorEnabled)
 	{
 		m_Decryptor.ProcessData(a_Data.data(), a_Data.size());
 	}
@@ -158,7 +169,8 @@ void cProtocol_1_8_0::DataReceived(cByteBuffer & a_Buffer, ContiguousByteBuffer 
 
 void cProtocol_1_8_0::DataPrepared(ContiguousByteBuffer & a_Data)
 {
-	if (m_IsEncrypted)
+	cCSLock Lock(m_CSEncryption);
+	if (m_IsEncryptorEnabled)
 	{
 		m_Encryptor.ProcessData(a_Data.data(), a_Data.size());
 	}
@@ -1034,21 +1046,46 @@ void cProtocol_1_8_0::SendPlayerListAddPlayer(const cPlayer & a_Player)
 	Pkt.WriteString(a_Player.GetPlayerListName());
 
 	const Json::Value & Properties = a_Player.GetClientHandle()->GetProperties();
-	Pkt.WriteVarInt32(Properties.size());
-	for (auto & Node : Properties)
+	if (Properties.isArray())
 	{
-		Pkt.WriteString(Node.get("name", "").asString());
-		Pkt.WriteString(Node.get("value", "").asString());
-		AString Signature = Node.get("signature", "").asString();
-		if (Signature.empty())
+		Pkt.WriteVarInt32(Properties.size());
+		for (const auto & Node : Properties)
 		{
-			Pkt.WriteBool(false);
+			AString Name, Value, Signature;
+			if (Node.isObject())
+			{
+				const auto & NameVal = Node["name"];
+				const auto & ValueVal = Node["value"];
+				const auto & SigVal = Node["signature"];
+				if (NameVal.isString())
+				{
+					Name = NameVal.asString();
+				}
+				if (ValueVal.isString())
+				{
+					Value = ValueVal.asString();
+				}
+				if (SigVal.isString())
+				{
+					Signature = SigVal.asString();
+				}
+			}
+			Pkt.WriteString(Name);
+			Pkt.WriteString(Value);
+			if (Signature.empty())
+			{
+				Pkt.WriteBool(false);
+			}
+			else
+			{
+				Pkt.WriteBool(true);
+				Pkt.WriteString(Signature);
+			}
 		}
-		else
-		{
-			Pkt.WriteBool(true);
-			Pkt.WriteString(Signature);
-		}
+	}
+	else
+	{
+		Pkt.WriteVarInt32(0);
 	}
 
 	Pkt.WriteVarInt32(static_cast<UInt32>(a_Player.GetEffectiveGameMode()));
@@ -2127,6 +2164,20 @@ bool cProtocol_1_8_0::HandlePacket(cByteBuffer & a_ByteBuffer, UInt32 a_PacketTy
 
 		case State::Game:
 		{
+			if (m_Client->GetPlayer() == nullptr)
+			{
+				// During Forge handshake before the player has spawned, only accept KeepAlive and PluginMessage:
+				switch (a_PacketType)
+				{
+					case 0x00: HandlePacketKeepAlive    (a_ByteBuffer); return true;
+					case 0x17: HandlePacketPluginMessage(a_ByteBuffer); return true;
+					default:
+					{
+						a_ByteBuffer.SkipRead(a_ByteBuffer.GetReadableSpace());
+						return true;
+					}
+				}
+			}
 			switch (a_PacketType)
 			{
 				case 0x00: HandlePacketKeepAlive              (a_ByteBuffer); return true;
@@ -2144,7 +2195,7 @@ bool cProtocol_1_8_0::HandlePacket(cByteBuffer & a_ByteBuffer, UInt32 a_PacketTy
 				case 0x0c: HandlePacketSteerVehicle           (a_ByteBuffer); return true;
 				case 0x0d: HandlePacketWindowClose            (a_ByteBuffer); return true;
 				case 0x0e: HandlePacketWindowClick            (a_ByteBuffer); return true;
-				case 0x0f:  // Confirm transaction - not used in MCS
+				case 0x0f: a_ByteBuffer.SkipRead(a_ByteBuffer.GetReadableSpace()); return true;  // Confirm transaction - not used in MCS
 				case 0x10: HandlePacketCreativeInventoryAction(a_ByteBuffer); return true;
 				case 0x11: HandlePacketEnchantItem            (a_ByteBuffer); return true;
 				case 0x12: HandlePacketUpdateSign             (a_ByteBuffer); return true;
@@ -2171,6 +2222,13 @@ bool cProtocol_1_8_0::HandlePacket(cByteBuffer & a_ByteBuffer, UInt32 a_PacketTy
 
 void cProtocol_1_8_0::HandlePacketStatusPing(cByteBuffer & a_ByteBuffer)
 {
+	if (m_HasReceivedStatusPing)
+	{
+		m_Client->Destroy();
+		return;
+	}
+	m_HasReceivedStatusPing = true;
+
 	HANDLE_READ(a_ByteBuffer, ReadBEInt64, Int64, Timestamp);
 
 	cPacketizer Pkt(*this, pktPingResponse);
@@ -2183,6 +2241,13 @@ void cProtocol_1_8_0::HandlePacketStatusPing(cByteBuffer & a_ByteBuffer)
 
 void cProtocol_1_8_0::HandlePacketStatusRequest(cByteBuffer & a_ByteBuffer)
 {
+	if (m_HasReceivedStatusRequest)
+	{
+		m_Client->Destroy();
+		return;
+	}
+	m_HasReceivedStatusRequest = true;
+
 	cServer * Server = cRoot::Get()->GetServer();
 	AString ServerDescription = Server->GetDescription();
 	auto NumPlayers = static_cast<signed>(Server->GetNumPlayers());
@@ -2229,6 +2294,13 @@ void cProtocol_1_8_0::HandlePacketStatusRequest(cByteBuffer & a_ByteBuffer)
 
 void cProtocol_1_8_0::HandlePacketLoginEncryptionResponse(cByteBuffer & a_ByteBuffer)
 {
+	if (m_HasReceivedEncryptionResponse || m_IsDecryptorEnabled)
+	{
+		m_Client->Kick("Protocol error");
+		return;
+	}
+	m_HasReceivedEncryptionResponse = true;
+
 	UInt32 EncKeyLength, EncNonceLength;
 	if (!a_ByteBuffer.ReadVarInt(EncKeyLength))
 	{
@@ -2292,6 +2364,13 @@ void cProtocol_1_8_0::HandlePacketLoginEncryptionResponse(cByteBuffer & a_ByteBu
 
 void cProtocol_1_8_0::HandlePacketLoginStart(cByteBuffer & a_ByteBuffer)
 {
+	if (m_HasReceivedLoginStart)
+	{
+		m_Client->Kick("Protocol error");
+		return;
+	}
+	m_HasReceivedLoginStart = true;
+
 	AString Username;
 	if (!a_ByteBuffer.ReadVarUTF8String(Username))
 	{
@@ -2517,6 +2596,12 @@ void cProtocol_1_8_0::HandlePacketPlayerAbilities(cByteBuffer & a_ByteBuffer)
 	HANDLE_READ(a_ByteBuffer, ReadBEFloat, float, FlyingSpeed);
 	HANDLE_READ(a_ByteBuffer, ReadBEFloat, float, WalkingSpeed);
 
+	if (!IsFiniteFloat(FlyingSpeed) || !IsFiniteFloat(WalkingSpeed))
+	{
+		m_Client->Kick("Invalid player abilities");
+		return;
+	}
+
 	// COnvert the bitfield into individual boolean flags:
 	bool IsFlying = false;
 	if ((Flags & 2) != 0)
@@ -2537,6 +2622,12 @@ void cProtocol_1_8_0::HandlePacketPlayerLook(cByteBuffer & a_ByteBuffer)
 	HANDLE_READ(a_ByteBuffer, ReadBEFloat, float, Pitch);
 	HANDLE_READ(a_ByteBuffer, ReadBool,    bool,  IsOnGround);
 
+	if (!IsValidAngle(Yaw) || !IsValidAngle(Pitch))
+	{
+		m_Client->Kick("Invalid look direction");
+		return;
+	}
+
 	m_Client->HandlePlayerLook(Yaw, Pitch, IsOnGround);
 }
 
@@ -2550,6 +2641,12 @@ void cProtocol_1_8_0::HandlePacketPlayerPos(cByteBuffer & a_ByteBuffer)
 	HANDLE_READ(a_ByteBuffer, ReadBEDouble, double, PosY);
 	HANDLE_READ(a_ByteBuffer, ReadBEDouble, double, PosZ);
 	HANDLE_READ(a_ByteBuffer, ReadBool,     bool,   IsOnGround);
+
+	if (!IsValidCoord(PosX) || !IsValidCoord(PosY) || !IsValidCoord(PosZ))
+	{
+		m_Client->Kick("Invalid position");
+		return;
+	}
 
 	m_Client->HandlePlayerMove({PosX, PosY, PosZ}, IsOnGround);
 }
@@ -2566,6 +2663,15 @@ void cProtocol_1_8_0::HandlePacketPlayerPosLook(cByteBuffer & a_ByteBuffer)
 	HANDLE_READ(a_ByteBuffer, ReadBEFloat,  float,  Yaw);
 	HANDLE_READ(a_ByteBuffer, ReadBEFloat,  float,  Pitch);
 	HANDLE_READ(a_ByteBuffer, ReadBool,     bool,   IsOnGround);
+
+	if (
+		!IsValidCoord(PosX) || !IsValidCoord(PosY) || !IsValidCoord(PosZ) ||
+		!IsValidAngle(Yaw) || !IsValidAngle(Pitch)
+	)
+	{
+		m_Client->Kick("Invalid position or look direction");
+		return;
+	}
 
 	m_Client->HandlePlayerMoveLook({PosX, PosY, PosZ}, Yaw, Pitch, IsOnGround);
 }
@@ -2643,6 +2749,12 @@ void cProtocol_1_8_0::HandlePacketSteerVehicle(cByteBuffer & a_ByteBuffer)
 	HANDLE_READ(a_ByteBuffer, ReadBEFloat, float, Sideways);
 	HANDLE_READ(a_ByteBuffer, ReadBEFloat, float, Forward);
 	HANDLE_READ(a_ByteBuffer, ReadBEUInt8, UInt8, Flags);
+
+	if (!IsFiniteFloat(Sideways) || !IsFiniteFloat(Forward))
+	{
+		m_Client->Kick("Invalid vehicle steer input");
+		return;
+	}
 
 	if ((Flags & 0x2) != 0)
 	{
@@ -2734,7 +2846,7 @@ void cProtocol_1_8_0::HandlePacketUseEntity(cByteBuffer & a_ByteBuffer)
 		}
 		default:
 		{
-			ASSERT(!"Unhandled use entity type!");
+			LOGD("Unhandled use entity type: %u", Type);
 			return;
 		}
 	}
@@ -2828,6 +2940,20 @@ void cProtocol_1_8_0::HandlePacketWindowClose(cByteBuffer & a_ByteBuffer)
 
 void cProtocol_1_8_0::HandleVanillaPluginMessage(cByteBuffer & a_ByteBuffer, const std::string_view a_Channel)
 {
+	if (a_Channel == "Brand")
+	{
+		HANDLE_READ(a_ByteBuffer, ReadVarUTF8String, AString, Brand);
+
+		m_Client->SetClientBrand(Brand);
+		m_Client->SendPluginMessage("MC|Brand", "\x08""Cuberite");  // Send back our brand, including the length.
+		return;
+	}
+	if (m_Client->GetPlayer() == nullptr)
+	{
+		a_ByteBuffer.SkipRead(a_ByteBuffer.GetReadableSpace());
+		return;
+	}
+
 	if ((a_Channel == "AdvCdm") || (a_Channel == "AdvCmd"))  // Spelling was fixed in 15w34.
 	{
 		HANDLE_READ(a_ByteBuffer, ReadBEUInt8, UInt8, Type);
@@ -2884,13 +3010,6 @@ void cProtocol_1_8_0::HandleVanillaPluginMessage(cByteBuffer & a_ByteBuffer, con
 			// TODO: m_Client->HandleBookSign
 		}
 	}
-	else if (a_Channel == "Brand")
-	{
-		HANDLE_READ(a_ByteBuffer, ReadVarUTF8String, AString, Brand);
-
-		m_Client->SetClientBrand(Brand);
-		m_Client->SendPluginMessage("MC|Brand", "\x08""Cuberite");  // Send back our brand, including the length.
-	}
 	else if (a_Channel == "ItemName")
 	{
 		HANDLE_READ(a_ByteBuffer, ReadVarUTF8String, AString, ItemName);
@@ -2916,7 +3035,7 @@ void cProtocol_1_8_0::ParseItemMetadata(cItem & a_Item, const ContiguousByteBuff
 	if (!NBT.IsValid())
 	{
 		AString HexDump;
-		CreateHexDump(HexDump, a_Metadata.data(), std::max<size_t>(a_Metadata.size(), 1024), 16);
+		CreateHexDump(HexDump, a_Metadata.data(), std::min<size_t>(a_Metadata.size(), 1024), 16);
 		LOGWARNING("Cannot parse NBT item metadata: %s at (%zu / %zu bytes)\n%s",
 			NBT.GetErrorCode().message().c_str(), NBT.GetErrorPos(), a_Metadata.size(), HexDump.c_str()
 		);
@@ -2951,7 +3070,10 @@ void cProtocol_1_8_0::ParseItemMetadata(cItem & a_Item, const ContiguousByteBuff
 						{
 							for (int loretag = NBT.GetFirstChild(displaytag); loretag >= 0; loretag = NBT.GetNextSibling(loretag))  // Loop through array of strings
 							{
-								a_Item.m_LoreTable.push_back(NBT.GetString(loretag));
+								if (NBT.GetType(loretag) == TAG_String)
+								{
+									a_Item.m_LoreTable.push_back(NBT.GetString(loretag));
+								}
 							}
 						}
 						else if ((NBT.GetType(displaytag) == TAG_Int) && (NBT.GetName(displaytag) == "color"))
@@ -2987,11 +3109,11 @@ bool cProtocol_1_8_0::ReadItem(cByteBuffer & a_ByteBuffer, cItem & a_Item, size_
 {
 	HANDLE_PACKET_READ(a_ByteBuffer, ReadBEInt16, Int16, ItemType);
 
-	if (ItemType == -1)
+	if (ItemType < 0)
 	{
-		// The item is empty, no more data follows
+		// The item is empty (-1) or invalid (< -1), no more data follows
 		a_Item.Empty();
-		return true;
+		return (ItemType == -1);
 	}
 	a_Item.m_ItemType = ItemType;
 
@@ -3003,6 +3125,11 @@ bool cProtocol_1_8_0::ReadItem(cByteBuffer & a_ByteBuffer, cItem & a_Item, size_
 	if (ItemCount <= 0)
 	{
 		a_Item.Empty();
+	}
+
+	if (a_ByteBuffer.GetReadableSpace() < a_KeepRemainingBytes)
+	{
+		return false;
 	}
 
 	ContiguousByteBuffer Metadata;
@@ -3832,13 +3959,25 @@ void cProtocol_1_8_0::AddReceivedData(cByteBuffer & a_Buffer, const ContiguousBy
 	}
 
 	// Handle all complete packets:
+	const bool WasInWorld = m_Client->IsInWorld();
 	for (;;)
 	{
+		if (m_Client->IsDestroyed())
+		{
+			break;
+		}
 		UInt32 PacketLen;
+		const size_t AvailBeforeLen = a_Buffer.GetReadableSpace();
 		if (!a_Buffer.ReadVarInt(PacketLen))
 		{
-			// Not enough data
 			a_Buffer.ResetRead();
+			if (AvailBeforeLen >= 5)
+			{
+				// 32-bit VarInt cannot exceed 5 bytes; reject malformed length instead of stalling:
+				m_Client->Kick("Malformed packet length VarInt");
+				return;
+			}
+			// Not enough data
 			break;
 		}
 		if (!a_Buffer.CanReadBytes(PacketLen))
@@ -3861,8 +4000,19 @@ void cProtocol_1_8_0::AddReceivedData(cByteBuffer & a_Buffer, const ContiguousBy
 			}
 
 			NumBytesRead -= static_cast<UInt32>(a_Buffer.GetReadableSpace());  // How many bytes has the UncompressedSize taken up?
-			ASSERT(PacketLen > NumBytesRead);
+			if (PacketLen <= NumBytesRead)
+			{
+				m_Client->Kick("Compression packet length invalid");
+				return;
+			}
 			PacketLen -= NumBytesRead;
+
+			static constexpr UInt32 MaxUncompressedPacketSize = 2 MiB;
+			if (UncompressedSize > MaxUncompressedPacketSize)
+			{
+				m_Client->Kick("Uncompressed packet size exceeds limit");
+				return;
+			}
 
 			if (UncompressedSize > 0)
 			{
@@ -3878,18 +4028,45 @@ void cProtocol_1_8_0::AddReceivedData(cByteBuffer & a_Buffer, const ContiguousBy
 				VERIFY(bb.Write(Uncompressed.data(), Uncompressed.size()));
 
 				HandlePacket(bb);
-				continue;
+			}
+			else
+			{
+				// Move the packet payload to a separate cByteBuffer, bb:
+				cByteBuffer bb(PacketLen);
+
+				// No compression was used, move directly:
+				VERIFY(a_Buffer.ReadToByteBuffer(bb, static_cast<size_t>(PacketLen)));
+				a_Buffer.CommitRead();
+
+				HandlePacket(bb);
 			}
 		}
+		else
+		{
+			// Move the packet payload to a separate cByteBuffer, bb:
+			cByteBuffer bb(PacketLen);
 
-		// Move the packet payload to a separate cByteBuffer, bb:
-		cByteBuffer bb(PacketLen);
+			// No compression was used, move directly:
+			VERIFY(a_Buffer.ReadToByteBuffer(bb, static_cast<size_t>(PacketLen)));
+			a_Buffer.CommitRead();
 
-		// No compression was used, move directly:
-		VERIFY(a_Buffer.ReadToByteBuffer(bb, static_cast<size_t>(PacketLen)));
-		a_Buffer.CommitRead();
+			HandlePacket(bb);
+		}
 
-		HandlePacket(bb);
+		if (m_Client->IsDestroyed())
+		{
+			break;
+		}
+		if (!WasInWorld && m_Client->IsInWorld())
+		{
+			// Ownership just transferred from cServer to cWorld; leave remaining buffered packets
+			// for the World tick thread so ServerTick doesn't race with cPlayer::OnAddToWorld:
+			if (a_Buffer.GetReadableSpace() > 0)
+			{
+				m_Client->MarkHasPendingIncomingData();
+			}
+			break;
+		}
 	}  // for (ever)
 
 	// Log any leftover bytes into the logfile:
@@ -4208,7 +4385,6 @@ void cProtocol_1_8_0::HandlePacket(cByteBuffer & a_Buffer)
 			m_CommLogFile.Flush();
 		}
 
-		ASSERT(!"Read wrong number of bytes!");
 		m_Client->PacketError(PacketType);
 	}
 }
@@ -4219,9 +4395,14 @@ void cProtocol_1_8_0::HandlePacket(cByteBuffer & a_Buffer)
 
 void cProtocol_1_8_0::StartEncryption(const Byte * a_Key)
 {
-	m_Encryptor.Init(a_Key, a_Key);
 	m_Decryptor.Init(a_Key, a_Key);
-	m_IsEncrypted = true;
+	m_IsDecryptorEnabled = true;
+
+	{
+		cCSLock Lock(m_CSEncryption);
+		m_Encryptor.Init(a_Key, a_Key);
+		m_IsEncryptorEnabled = true;
+	}
 
 	// Prepare the m_AuthServerID:
 	cSha1Checksum Checksum;

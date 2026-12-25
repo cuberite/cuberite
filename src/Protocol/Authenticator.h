@@ -69,7 +69,7 @@ private:
 	using cUserList = std::deque<cUser>;
 
 	cCriticalSection m_CS;
-	cUserList        m_Queue;
+	cUserList        m_Queue TSA_GUARDED_BY(m_CS);
 	cEvent           m_QueueNonempty;
 
 	/** The server that is to be contacted for auth / UUID conversions */

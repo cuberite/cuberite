@@ -29,7 +29,7 @@ public:
 	/** Returns if we contain a concrete protocol corresponding to the client's protocol version. */
 	bool VersionRecognitionSuccessful()
 	{
-		return m_Protocol != nullptr;
+		return m_ActiveProtocol.load(std::memory_order_acquire) != nullptr;
 	}
 
 	/** Convenience overload to enable redirecting sends to the underlying implementation. */
@@ -86,6 +86,13 @@ private:
 	Created when recognition of the client version succeeds with a version we support. */
 	std::unique_ptr<cProtocol> m_Protocol;
 
+	/** Release-acquire atomic mirror of m_Protocol.get() for cross-thread readers (e.g. HandleOutgoingData
+	called from cClientHandle::Destroy on the LibEvent thread while recognition runs on the server tick thread). */
+	std::atomic<cProtocol *> m_ActiveProtocol{ nullptr };
+
 	/** If we're still waiting for data required for version recognition to arrive. */
 	bool m_WaitingForData;
+
+	bool m_HasReceivedStatusRequest;
+	bool m_HasReceivedStatusPing;
 } ;

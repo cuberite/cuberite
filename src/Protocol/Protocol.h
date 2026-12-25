@@ -50,6 +50,47 @@ public:
 
 	virtual ~cProtocol() {}
 
+	/** Returns true iff a_Value is finite (neither NaN nor +/-Inf).
+	Reads raw IEEE-754 exponent bits through volatile memory so even -ffinite-math-only /
+	nofpclass(nan inf) optimizations cannot constant-fold away untrusted network validation. */
+	static inline bool IsFiniteFloat(const float & a_Value)
+	{
+		UInt32 Bits = 0;
+		static_assert(sizeof(Bits) == sizeof(a_Value), "Expected 32-bit IEEE-754 float");
+		const auto * Raw = reinterpret_cast<const volatile unsigned char *>(&a_Value);
+		auto * Dst = reinterpret_cast<unsigned char *>(&Bits);
+		for (size_t i = 0; i < sizeof(Bits); ++i)
+		{
+			Dst[i] = Raw[i];
+		}
+		return ((Bits & 0x7F800000U) != 0x7F800000U);
+	}
+
+	static inline bool IsFiniteDouble(const double & a_Value)
+	{
+		UInt64 Bits = 0;
+		static_assert(sizeof(Bits) == sizeof(a_Value), "Expected 64-bit IEEE-754 double");
+		const auto * Raw = reinterpret_cast<const volatile unsigned char *>(&a_Value);
+		auto * Dst = reinterpret_cast<unsigned char *>(&Bits);
+		for (size_t i = 0; i < sizeof(Bits); ++i)
+		{
+			Dst[i] = Raw[i];
+		}
+		return ((Bits & 0x7FF0000000000000ULL) != 0x7FF0000000000000ULL);
+	}
+
+	/** Returns true iff a_Value is finite and within safe Minecraft world coordinate bounds (prevents float-to-int UB). */
+	static inline bool IsValidCoord(const double & a_Value)
+	{
+		return IsFiniteDouble(a_Value) && (a_Value >= -3.0e7) && (a_Value <= 3.0e7);
+	}
+
+	/** Returns true iff a_Value is finite and within safe rotation bounds (prevents float-to-int UB). */
+	static inline bool IsValidAngle(const float & a_Value)
+	{
+		return IsFiniteFloat(a_Value) && (a_Value >= -1.0e7f) && (a_Value <= 1.0e7f);
+	}
+
 	/** Logical types of outgoing packets.
 	These values get translated to on-wire packet IDs in GetPacketID(), specific for each protocol.
 	This is mainly useful for protocol sub-versions that re-number the packets while using mostly the same packet layout. */
@@ -477,10 +518,10 @@ protected:
 	cCriticalSection m_CSPacket;
 
 	/** Buffer for composing the outgoing packets, through cPacketizer */
-	cByteBuffer m_OutPacketBuffer;
+	cByteBuffer m_OutPacketBuffer TSA_GUARDED_BY(m_CSPacket);
 
 	/** Buffer for composing packet length (so that each cPacketizer instance doesn't allocate a new cPacketBuffer) */
-	cByteBuffer m_OutPacketLenBuffer;
+	cByteBuffer m_OutPacketLenBuffer TSA_GUARDED_BY(m_CSPacket);
 
 	/** Returns the protocol-specific packet ID given the protocol-agnostic packet enum. */
 	virtual UInt32 GetPacketID(ePacketType a_Packet) const = 0;
@@ -490,5 +531,5 @@ protected:
 
 	/** Sends a single packet contained within the cPacketizer class.
 	The cPacketizer's destructor calls this to send the contained packet; protocol may transform the data (compression in 1.8 etc). */
-	virtual void SendPacket(cPacketizer & a_Packet) = 0;
+	virtual void SendPacket(cPacketizer & a_Packet) TSA_REQUIRES(m_CSPacket) = 0;
 } ;
