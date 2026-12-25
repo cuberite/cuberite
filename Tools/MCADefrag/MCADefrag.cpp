@@ -223,12 +223,12 @@ void cMCADefrag::cThread::ProcessFile(const AString & a_FileName)
 		m_IsChunkUncompressed = false;
 		if (!ReadChunk(In, Locations + idx))
 		{
-			LOGWARNING("Cannot read chunk #%d from file %s. Skipping file.", i, a_FileName.c_str());
+			LOGWARNING("Cannot read chunk #%zu from file %s. Skipping file.", i, a_FileName.c_str());
 			return;
 		}
 		if (!WriteChunk(Out, Locations + idx))
 		{
-			LOGWARNING("Cannot write chunk #%d to file %s. Skipping file.", i, OutFileName.c_str());
+			LOGWARNING("Cannot write chunk #%zu from file %s. Skipping file.", i, OutFileName.c_str());
 			return;
 		}
 	}
@@ -254,12 +254,17 @@ void cMCADefrag::cThread::ProcessFile(const AString & a_FileName)
 
 bool cMCADefrag::cThread::ReadChunk(cFile & a_File, const Byte * a_LocationRaw)
 {
-	int SectorNum = (a_LocationRaw[0] << 16) | (a_LocationRaw[1] << 8) | a_LocationRaw[2];
-	int SizeInSectors = a_LocationRaw[3] * (4 KiB);
-	if (a_File.Seek(SectorNum * (4 KiB)) < 0)
+	UInt32 SectorNum = (static_cast<UInt32>(a_LocationRaw[0]) << 16) | (static_cast<UInt32>(a_LocationRaw[1]) << 8) | static_cast<UInt32>(a_LocationRaw[2]);
+	UInt32 SizeInSectors = static_cast<UInt32>(a_LocationRaw[3]) * (4 KiB);
+	if (SectorNum < 2)
 	{
-		LOGWARNING("Failed to seek to chunk data - file pos %llu (%d KiB, %.02f MiB)!",
-			static_cast<Int64>(SectorNum) * (4 KiB), SectorNum * 4,
+		LOGWARNING("Invalid chunk sector offset (%u < 2)!", SectorNum);
+		return false;
+	}
+	if (a_File.Seek(static_cast<Int64>(SectorNum) * (4 KiB)) < 0)
+	{
+		LOGWARNING("Failed to seek to chunk data - file pos %llu (%u KiB, %.02f MiB)!",
+			static_cast<unsigned long long>(static_cast<UInt64>(SectorNum) * (4 KiB)), SectorNum * 4,
 			static_cast<double>(SectorNum) / 256
 		);
 		return false;
@@ -272,12 +277,13 @@ bool cMCADefrag::cThread::ReadChunk(cFile & a_File, const Byte * a_LocationRaw)
 		LOGWARNING("Failed to read chunk data length");
 		return false;
 	}
-	m_CompressedChunkDataSize = (Buf[0] << 24) | (Buf[1] << 16) | (Buf[2] << 8) | Buf[3];
-	if ((m_CompressedChunkDataSize > SizeInSectors) || (m_CompressedChunkDataSize < 0))
+	UInt32 RawSize = (static_cast<UInt32>(Buf[0]) << 24) | (static_cast<UInt32>(Buf[1]) << 16) | (static_cast<UInt32>(Buf[2]) << 8) | static_cast<UInt32>(Buf[3]);
+	if ((SizeInSectors < 4) || (RawSize == 0) || (RawSize > (SizeInSectors - 4)) || (RawSize > cMCADefrag::MAX_COMPRESSED_CHUNK_DATA_SIZE))
 	{
-		LOGWARNING("Invalid chunk data - SizeInSectors (%d) smaller that RealSize (%d)", SizeInSectors, m_CompressedChunkDataSize);
+		LOGWARNING("Invalid chunk data - SizeInSectors (%u) smaller than RealSize (%u)", SizeInSectors, RawSize);
 		return false;
 	}
+	m_CompressedChunkDataSize = static_cast<int>(RawSize);
 
 	// Read the data:
 	if (a_File.Read(m_CompressedChunkData, static_cast<size_t>(m_CompressedChunkDataSize)) != m_CompressedChunkDataSize)
@@ -314,11 +320,17 @@ bool cMCADefrag::cThread::WriteChunk(cFile & a_File, Byte * a_LocationRaw)
 		}
 	}
 
-	// Update the Location:
+	// Update the Location (guard against 1-byte sector count overflow > 255 sectors):
+	const UInt32 SectorsNeeded = (static_cast<UInt32>(m_CompressedChunkDataSize) + (4 KiB) + 3U) / (4 KiB);
+	if ((m_CompressedChunkDataSize < 0) || (SectorsNeeded > 255U))
+	{
+		LOGWARNING("Chunk exceeds 255-sector MCA limit (%d bytes)!", m_CompressedChunkDataSize);
+		return false;
+	}
 	a_LocationRaw[0] = static_cast<Byte>(m_CurrentSectorOut >> 16);
 	a_LocationRaw[1] = (m_CurrentSectorOut >> 8) & 0xff;
 	a_LocationRaw[2] = m_CurrentSectorOut & 0xff;
-	a_LocationRaw[3] = static_cast<Byte>((m_CompressedChunkDataSize + (4 KiB) + 3) / (4 KiB));  // +3 because the m_CompressedChunkDataSize doesn't include the exact-length
+	a_LocationRaw[3] = static_cast<Byte>(SectorsNeeded);
 	m_CurrentSectorOut += a_LocationRaw[3];
 
 	// Write the data length:
@@ -430,8 +442,8 @@ bool cMCADefrag::cThread::CompressChunk(void)
 		});
 		const auto Compressed = CompressedData.GetView();
 
-		// Check that the compressed data can fit:
-		if (Compressed.size() > MAX_COMPRESSED_CHUNK_DATA_SIZE)
+		// Check that the compressed data plus the 1-byte compression method prefix can fit:
+		if (Compressed.size() >= MAX_COMPRESSED_CHUNK_DATA_SIZE)
 		{
 			LOGINFO("Too much data for the internal compression buffer!");
 			return false;
