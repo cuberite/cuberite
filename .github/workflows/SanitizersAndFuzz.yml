@@ -1,0 +1,132 @@
+name: Sanitizers and Fuzz Targets
+
+on:
+  push:
+    tags-ignore:
+      - release-*
+    branches:
+      - '**'
+  pull_request:
+    branches:
+      - '**'
+
+permissions:
+  contents: read
+
+jobs:
+  asan-ubsan-tests:
+    name: ASan + UBSan Unit Tests (Clang)
+    timeout-minutes: 45
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: 'recursive'
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: sudo apt-get update && sudo apt-get install -y ninja-build clang lld llvm
+
+      - name: Configure CMake (ASan + UBSan)
+        run: |
+          cmake -B build-san -G Ninja \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld -fsanitize=address,undefined" \
+            -DWHOLE_PROGRAM_OPTIMISATION=OFF \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+            -DSELF_TEST=Yes
+
+      - name: Build unit tests
+        run: |
+          ninja -C build-san \
+            BlockStateTest BlockTypeRegistryTest BlockTypePaletteTest PalettedBlockAreaTest \
+            BoundingBox-exe ByteBuffer-exe \
+            creatable-exe coordinates-exe copies-exe arraystocoords-exe \
+            CompositeChat-exe FastRandom-exe \
+            BasicGeneratorTest LoadablePieces PieceRotation PieceGeneratorBFSTree \
+            HTTPMessageParser_file-exe HTTPRegressionTest-exe LuaThreadStress Google-exe EnumInterfaces-exe \
+            StressEvent-exe SchematicFileSerializer-exe UUIDTest
+
+      - name: Run unit tests under ASan + UBSan
+        run: |
+          printf 'float-cast-overflow:ltable.c\n' > /tmp/ubsan-ci.supp
+          ASAN_OPTIONS="detect_leaks=0:quarantine_size_mb=64" \
+          UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1:suppressions=/tmp/ubsan-ci.supp" \
+            ctest --test-dir build-san --output-on-failure -E 'UrlClient-test|Google-test'
+
+  fuzz-build-and-smoke:
+    name: Build & Smoke-Test All 24 Fuzz Targets
+    timeout-minutes: 45
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: 'recursive'
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: sudo apt-get update && sudo apt-get install -y ninja-build clang lld llvm
+
+      - name: Configure CMake (BUILD_FUZZERS=ON)
+        run: |
+          cmake -B build-fuzz -G Ninja \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld" \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DBUILD_FUZZERS=ON \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+
+      - name: Build all 24 fuzz targets
+        env:
+          ASAN_OPTIONS: detect_leaks=0
+        run: |
+          ninja -C build-fuzz \
+            FuzzFastNBT FuzzHTTP FuzzStringUtils FuzzByteBuffer FuzzCompression \
+            FuzzProtocolRecognizer FuzzProtocolPackets FuzzItemMetadata FuzzPluginMessages \
+            FuzzForgeHandshake FuzzCompositeChat FuzzRCON \
+            FuzzBlockAreaAndHelpers FuzzWorldParsers FuzzMbedTLSWrappers \
+            FuzzRecipesAndGeometry FuzzChunkSerializerAndStats \
+            FuzzSslHTTPServerConnection FuzzLuaBindings FuzzUrlClient \
+            FuzzGeneratingAndPrefabs FuzzCubesetAndGenerators \
+            FuzzRoundTrip FuzzInventoryConservation
+
+      - name: Smoke-test fuzz targets (2s each)
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/fuzz-smoke
+          printf 'unsigned-integer-overflow:random.tcc\nunsigned-integer-overflow:uniform_int_dist.h\nunsigned-integer-overflow:fmt/format.h\nunsigned-integer-overflow:FuzzedDataProvider.h\nunsigned-integer-overflow:stl_uninitialized.h\n' > /tmp/ubsan-fuzz-ci.supp
+          for t in \
+            FuzzFastNBT FuzzHTTP FuzzStringUtils FuzzByteBuffer FuzzCompression \
+            FuzzProtocolRecognizer FuzzProtocolPackets FuzzItemMetadata FuzzPluginMessages \
+            FuzzForgeHandshake FuzzCompositeChat FuzzRCON \
+            FuzzBlockAreaAndHelpers FuzzWorldParsers FuzzMbedTLSWrappers \
+            FuzzRecipesAndGeometry FuzzChunkSerializerAndStats \
+            FuzzSslHTTPServerConnection FuzzLuaBindings FuzzUrlClient \
+            FuzzGeneratingAndPrefabs FuzzCubesetAndGenerators \
+            FuzzRoundTrip FuzzInventoryConservation; do
+            echo "=== Smoke-testing $t ==="
+            log="/tmp/fuzz-smoke/${t}.log"
+            if ! ASAN_OPTIONS=quarantine_size_mb=64:detect_leaks=0 \
+                 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1:suppressions=/tmp/ubsan-fuzz-ci.supp \
+                 ./build-fuzz/fuzz/$t -artifact_prefix=/tmp/fuzz-smoke/ -max_total_time=2 -rss_limit_mb=512 -timeout=2 >"$log" 2>&1; then
+              echo "ERROR: $t failed smoke test! Full log:"
+              cat "$log"
+              exit 1
+            fi
+            tail -n 3 "$log"
+          done
+
+      - name: Upload fuzz smoke crash artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-smoke-artifacts
+          path: /tmp/fuzz-smoke
+          if-no-files-found: ignore
