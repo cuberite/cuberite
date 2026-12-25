@@ -113,8 +113,7 @@ void cFireworkItem::ParseFromNBT(cFireworkItem & a_FireworkItem, const cParsedNB
 					}
 					else if (ExplosionName == "FadeColors")
 					{
-						size_t DataLength = a_NBT.GetDataLength(explosiontag) / 4;
-						// round to the next highest multiple of four
+						size_t DataLength = a_NBT.GetDataLength(explosiontag);
 						DataLength -= DataLength % 4;
 						if (DataLength == 0)
 						{
@@ -146,7 +145,7 @@ void cFireworkItem::ParseFromNBT(cFireworkItem & a_FireworkItem, const cParsedNB
 				else if ((TagType == TAG_List) && (a_NBT.GetName(fireworkstag) == "Explosions"))
 				{
 					int ExplosionsChild = a_NBT.GetFirstChild(fireworkstag);
-					if ((a_NBT.GetType(ExplosionsChild) == TAG_Compound) && (a_NBT.GetName(ExplosionsChild).empty()))
+					if ((ExplosionsChild >= 0) && (a_NBT.GetType(ExplosionsChild) == TAG_Compound) && (a_NBT.GetName(ExplosionsChild).empty()))
 					{
 						ParseFromNBT(a_FireworkItem, a_NBT, ExplosionsChild, E_ITEM_FIREWORK_STAR);
 					}
@@ -154,7 +153,7 @@ void cFireworkItem::ParseFromNBT(cFireworkItem & a_FireworkItem, const cParsedNB
 			}
 			break;
 		}
-		default: ASSERT(!"Unhandled firework item!"); break;
+		default: break;
 	}
 }
 

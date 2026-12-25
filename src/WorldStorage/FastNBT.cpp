@@ -113,6 +113,10 @@ AString cNBTParseErrorCategory::message(int a_Condition) const
 		{
 			return "Unknown tag";
 		}
+		case eNBTParseError::npMaxDepthExceeded:
+		{
+			return "Maximum NBT nesting depth exceeded";
+		}
 	}
 	UNREACHABLE("Unsupported nbt parse error");
 }
@@ -178,7 +182,129 @@ eNBTParseError cParsedNBT::Parse(void)
 	m_Pos = 1;
 
 	PROPAGATE_ERROR(ReadString(m_Tags.back().m_NameStart, m_Tags.back().m_NameLength));
-	return ReadCompound();
+
+	// Parse iteratively using an explicit heap stack so deeply nested NBT cannot exhaust thread call stack:
+	struct sParseFrame
+	{
+		size_t   m_ParentIdx;
+		int      m_PrevSibling;
+		eTagType m_ContainerType;  // TAG_Compound or TAG_List
+		eTagType m_ListChildType;  // Child tag type when m_ContainerType == TAG_List
+		int      m_Remaining;      // Remaining element count when m_ContainerType == TAG_List
+	};
+
+	std::vector<sParseFrame> Stack;
+	Stack.reserve(16);
+	Stack.push_back({ 0, -1, TAG_Compound, TAG_End, 0 });
+
+	while (!Stack.empty())
+	{
+		eTagType TagType = TAG_End;
+		int NewIdx = -1;
+
+		{
+			auto & Frame = Stack.back();
+			if (Frame.m_ContainerType == TAG_Compound)
+			{
+				NEEDBYTES(1, eNBTParseError::npCompoundImbalancedTag);
+				const auto TagTypeNum = m_Data[m_Pos];
+				if ((TagTypeNum < std::byte(TAG_Min)) || (TagTypeNum > std::byte(TAG_Max)))
+				{
+					return eNBTParseError::npUnknownTag;
+				}
+				TagType = static_cast<eTagType>(TagTypeNum);
+				m_Pos++;
+				if (TagType == TAG_End)
+				{
+					m_Tags[Frame.m_ParentIdx].m_LastChild = Frame.m_PrevSibling;
+					Stack.pop_back();
+					continue;
+				}
+
+				NewIdx = static_cast<int>(m_Tags.size());
+				m_Tags.emplace_back(TagType, static_cast<int>(Frame.m_ParentIdx), Frame.m_PrevSibling);
+				if (Frame.m_PrevSibling >= 0)
+				{
+					m_Tags[static_cast<size_t>(Frame.m_PrevSibling)].m_NextSibling = NewIdx;
+				}
+				else
+				{
+					m_Tags[Frame.m_ParentIdx].m_FirstChild = NewIdx;
+				}
+				Frame.m_PrevSibling = NewIdx;
+
+				PROPAGATE_ERROR(ReadString(m_Tags.back().m_NameStart, m_Tags.back().m_NameLength));
+			}
+			else
+			{
+				// TAG_List:
+				if (Frame.m_Remaining == 0)
+				{
+					m_Tags[Frame.m_ParentIdx].m_LastChild = Frame.m_PrevSibling;
+					Stack.pop_back();
+					continue;
+				}
+				--Frame.m_Remaining;
+
+				TagType = Frame.m_ListChildType;
+				NewIdx = static_cast<int>(m_Tags.size());
+				m_Tags.emplace_back(TagType, static_cast<int>(Frame.m_ParentIdx), Frame.m_PrevSibling);
+				if (Frame.m_PrevSibling >= 0)
+				{
+					m_Tags[static_cast<size_t>(Frame.m_PrevSibling)].m_NextSibling = NewIdx;
+				}
+				else
+				{
+					m_Tags[Frame.m_ParentIdx].m_FirstChild = NewIdx;
+				}
+				Frame.m_PrevSibling = NewIdx;
+			}
+		}  // End Frame scope before any Stack.push_back()
+
+		if (TagType == TAG_Compound)
+		{
+			if (Stack.size() >= MAX_PARSE_DEPTH)
+			{
+				return eNBTParseError::npMaxDepthExceeded;
+			}
+			Stack.push_back({ static_cast<size_t>(NewIdx), -1, TAG_Compound, TAG_End, 0 });
+		}
+		else if (TagType == TAG_List)
+		{
+			NEEDBYTES(1, eNBTParseError::npListMissingType);
+			const auto ItemTypeNum = m_Data[m_Pos];
+			if ((ItemTypeNum < std::byte(TAG_Min)) || (ItemTypeNum > std::byte(TAG_Max)))
+			{
+				return eNBTParseError::npUnknownTag;
+			}
+			const eTagType ItemType = static_cast<eTagType>(ItemTypeNum);
+			m_Pos++;
+
+			if (Stack.size() >= MAX_PARSE_DEPTH)
+			{
+				return eNBTParseError::npMaxDepthExceeded;
+			}
+
+			NEEDBYTES(4, eNBTParseError::npListMissingLength);
+			const int Count = NetworkBufToHost<int>(m_Data.data() + m_Pos);
+			m_Pos += 4;
+			const auto MinChildSize = GetMinTagSize(ItemType);
+			if ((Count < 0) || (static_cast<size_t>(Count) > (m_Data.size() - m_Pos) / MinChildSize))
+			{
+				return eNBTParseError::npListInvalidLength;
+			}
+			if (Count > 0)
+			{
+				Stack.push_back({ static_cast<size_t>(NewIdx), -1, TAG_List, ItemType, Count });
+			}
+		}
+		else
+		{
+			PROPAGATE_ERROR(ReadScalarTag());
+		}
+	}
+
+	return eNBTParseError::npSuccess;
 }
 
 
@@ -199,88 +325,6 @@ eNBTParseError cParsedNBT::ReadString(size_t & a_StringStart, size_t & a_StringL
 
 
 
-eNBTParseError cParsedNBT::ReadCompound(void)
-{
-	ASSERT(m_Tags.size() > 0);
-
-	// Reads the latest tag as a compound
-	size_t ParentIdx = m_Tags.size() - 1;
-	int PrevSibling = -1;
-	for (;;)
-	{
-		NEEDBYTES(1, eNBTParseError::npCompoundImbalancedTag);
-		const auto TagTypeNum = m_Data[m_Pos];
-		if ((TagTypeNum < std::byte(TAG_Min)) || (TagTypeNum > std::byte(TAG_Max)))
-		{
-			return eNBTParseError::npUnknownTag;
-		}
-		eTagType TagType = static_cast<eTagType>(TagTypeNum);
-		m_Pos++;
-		if (TagType == TAG_End)
-		{
-			break;
-		}
-		m_Tags.emplace_back(TagType, static_cast<int>(ParentIdx), PrevSibling);
-		if (PrevSibling >= 0)
-		{
-			m_Tags[static_cast<size_t>(PrevSibling)].m_NextSibling = static_cast<int>(m_Tags.size()) - 1;
-		}
-		else
-		{
-			m_Tags[ParentIdx].m_FirstChild = static_cast<int>(m_Tags.size()) - 1;
-		}
-		PrevSibling = static_cast<int>(m_Tags.size()) - 1;
-		PROPAGATE_ERROR(ReadString(m_Tags.back().m_NameStart, m_Tags.back().m_NameLength));
-		PROPAGATE_ERROR(ReadTag());
-	}  // while (true)
-	m_Tags[ParentIdx].m_LastChild = PrevSibling;
-	return eNBTParseError::npSuccess;
-}
-
-
-
-
-
-eNBTParseError cParsedNBT::ReadList(eTagType a_ChildrenType)
-{
-	// Reads the latest tag as a list of items of type a_ChildrenType
-
-	// Read the count:
-	NEEDBYTES(4, eNBTParseError::npListMissingLength);
-	int Count = NetworkBufToHost<int>(m_Data.data() + m_Pos);
-	m_Pos += 4;
-	auto MinChildSize = GetMinTagSize(a_ChildrenType);
-	if ((Count < 0) || (Count > static_cast<int>((m_Data.size() - m_Pos) / MinChildSize)))
-	{
-		return eNBTParseError::npListInvalidLength;
-	}
-
-	// Read items:
-	ASSERT(m_Tags.size() > 0);
-	size_t ParentIdx = m_Tags.size() - 1;
-	int PrevSibling = -1;
-	for (int i = 0; i < Count; i++)
-	{
-		m_Tags.emplace_back(a_ChildrenType, static_cast<int>(ParentIdx), PrevSibling);
-		if (PrevSibling >= 0)
-		{
-			m_Tags[static_cast<size_t>(PrevSibling)].m_NextSibling = static_cast<int>(m_Tags.size()) - 1;
-		}
-		else
-		{
-			m_Tags[ParentIdx].m_FirstChild = static_cast<int>(m_Tags.size()) - 1;
-		}
-		PrevSibling = static_cast<int>(m_Tags.size()) - 1;
-		PROPAGATE_ERROR(ReadTag());
-	}  // for (i)
-	m_Tags[ParentIdx].m_LastChild = PrevSibling;
-	return eNBTParseError::npSuccess;
-}
-
-
-
-
-
 #define CASE_SIMPLE_TAG(TAGTYPE, LEN) \
 	case TAG_##TAGTYPE: \
 	{ \
@@ -291,7 +335,7 @@ eNBTParseError cParsedNBT::ReadList(eTagType a_ChildrenType)
 		return eNBTParseError::npSuccess; \
 	}
 
-eNBTParseError cParsedNBT::ReadTag(void)
+eNBTParseError cParsedNBT::ReadScalarTag(void)
 {
 	cFastNBTTag & Tag = m_Tags.back();
 	switch (Tag.m_Type)
@@ -325,42 +369,32 @@ eNBTParseError cParsedNBT::ReadTag(void)
 			return eNBTParseError::npSuccess;
 		}
 
-		case TAG_List:
-		{
-			NEEDBYTES(1, eNBTParseError::npListMissingType);
-			eTagType ItemType = static_cast<eTagType>(m_Data[m_Pos]);
-			m_Pos++;
-			PROPAGATE_ERROR(ReadList(ItemType));
-			return eNBTParseError::npSuccess;
-		}
-
-		case TAG_Compound:
-		{
-			PROPAGATE_ERROR(ReadCompound());
-			return eNBTParseError::npSuccess;
-		}
-
 		case TAG_IntArray:
 		{
 			NEEDBYTES(4, eNBTParseError::npArrayMissingLength);
 			int len = NetworkBufToHost<int>(m_Data.data() + m_Pos);
 			m_Pos += 4;
-			if (len < 0)
+			if ((len < 0) || (static_cast<size_t>(len) > (m_Data.size() - m_Pos) / 4))
 			{
 				// Invalid length
 				return eNBTParseError::npArrayInvalidLength;
 			}
-			len *= 4;
-			NEEDBYTES(len, eNBTParseError::npArrayInvalidLength);
-			Tag.m_DataLength = static_cast<size_t>(len);
+			const size_t ByteLen = static_cast<size_t>(len) * 4;
+			Tag.m_DataLength = ByteLen;
 			Tag.m_DataStart = m_Pos;
-			m_Pos += static_cast<size_t>(len);
+			m_Pos += ByteLen;
 			return eNBTParseError::npSuccess;
 		}
 
 		case TAG_Min:
 		{
 			return eNBTParseError::npUnknownTag;
+		}
+
+		case TAG_List:
+		case TAG_Compound:
+		{
+			UNREACHABLE("Container tags are handled iteratively in Parse()");
 		}
 	}  // switch (iType)
 	UNREACHABLE("Unsupported nbt tag type");
@@ -374,7 +408,7 @@ eNBTParseError cParsedNBT::ReadTag(void)
 
 int cParsedNBT::FindChildByName(int a_Tag, const char * a_Name, size_t a_NameLength) const
 {
-	if (a_Tag < 0)
+	if (!IsValidTag(a_Tag))
 	{
 		return -1;
 	}
@@ -406,7 +440,7 @@ int cParsedNBT::FindChildByName(int a_Tag, const char * a_Name, size_t a_NameLen
 
 int cParsedNBT::FindTagByPath(int a_Tag, const AString & a_Path) const
 {
-	if (a_Tag < 0)
+	if (!IsValidTag(a_Tag))
 	{
 		return -1;
 	}
@@ -617,9 +651,10 @@ void cFastNBTWriter::AddDouble(const AString & a_Name, double a_Value)
 void cFastNBTWriter::AddString(const AString & a_Name, const std::string_view a_Value)
 {
 	TagCommon(a_Name, TAG_String);
-	auto Length = HostToNetwork(static_cast<UInt16>(a_Value.size()));
+	const size_t ClampedLen = std::min<size_t>(a_Value.size(), std::numeric_limits<UInt16>::max());
+	auto Length = HostToNetwork(static_cast<UInt16>(ClampedLen));
 	m_Result.append(Length.begin(), Length.end());
-	m_Result.append({ reinterpret_cast<const std::byte *>(a_Value.data()), a_Value.size() });
+	m_Result.append({ reinterpret_cast<const std::byte *>(a_Value.data()), ClampedLen });
 }
 
 
@@ -628,10 +663,11 @@ void cFastNBTWriter::AddString(const AString & a_Name, const std::string_view a_
 
 void cFastNBTWriter::AddByteArray(const AString & a_Name, const char * a_Value, size_t a_NumElements)
 {
+	const size_t Clamped = std::min<size_t>(a_NumElements, static_cast<size_t>(std::numeric_limits<Int32>::max()));
 	TagCommon(a_Name, TAG_ByteArray);
-	auto Length = HostToNetwork(static_cast<UInt32>(a_NumElements));
+	auto Length = HostToNetwork(static_cast<UInt32>(Clamped));
 	m_Result.append(Length.begin(), Length.end());
-	m_Result.append(reinterpret_cast<const std::byte *>(a_Value), a_NumElements);
+	m_Result.append(reinterpret_cast<const std::byte *>(a_Value), Clamped);
 }
 
 
@@ -640,10 +676,11 @@ void cFastNBTWriter::AddByteArray(const AString & a_Name, const char * a_Value, 
 
 void cFastNBTWriter::AddByteArray(const AString & a_Name, size_t a_NumElements, unsigned char a_Value)
 {
+	const size_t Clamped = std::min<size_t>(a_NumElements, static_cast<size_t>(std::numeric_limits<Int32>::max()));
 	TagCommon(a_Name, TAG_ByteArray);
-	auto Length = HostToNetwork(static_cast<UInt32>(a_NumElements));
+	auto Length = HostToNetwork(static_cast<UInt32>(Clamped));
 	m_Result.append(Length.begin(), Length.end());
-	m_Result.append(a_NumElements, std::byte(a_Value));
+	m_Result.append(Clamped, std::byte(a_Value));
 }
 
 
@@ -652,16 +689,19 @@ void cFastNBTWriter::AddByteArray(const AString & a_Name, size_t a_NumElements, 
 
 void cFastNBTWriter::AddIntArray(const AString & a_Name, const Int32 * a_Value, size_t a_NumElements)
 {
+	static constexpr size_t MaxIntElems = static_cast<size_t>(std::numeric_limits<Int32>::max()) / 4U;
+	const size_t Clamped = std::min<size_t>(a_NumElements, MaxIntElems);
 	TagCommon(a_Name, TAG_IntArray);
-	auto Length = HostToNetwork(static_cast<UInt32>(a_NumElements));
+	auto Length = HostToNetwork(static_cast<UInt32>(Clamped));
+	const size_t BytesNeeded = 4U + (Clamped * 4U);
 	size_t cap = m_Result.capacity();
 	size_t size = m_Result.length();
-	if ((cap - size) < (4 + a_NumElements * 4))
+	if ((cap - size) < BytesNeeded)
 	{
-		m_Result.reserve(size + 4 + (a_NumElements * 4));
+		m_Result.reserve(size + BytesNeeded);
 	}
 	m_Result.append(Length.begin(), Length.end());
-	for (size_t i = 0; i < a_NumElements; i++)
+	for (size_t i = 0; i < Clamped; i++)
 	{
 		auto Element = HostToNetwork(a_Value[i]);
 		m_Result.append(Element.begin(), Element.end());
@@ -684,8 +724,8 @@ void cFastNBTWriter::Finish(void)
 
 void cFastNBTWriter::WriteString(const std::string_view a_Data)
 {
-	// TODO check size <= short max
-	auto Length = HostToNetwork(static_cast<UInt16>(a_Data.size()));
+	const size_t ClampedLen = std::min<size_t>(a_Data.size(), std::numeric_limits<UInt16>::max());
+	auto Length = HostToNetwork(static_cast<UInt16>(ClampedLen));
 	m_Result.append(Length.begin(), Length.end());
-	m_Result.append(reinterpret_cast<const std::byte *>(a_Data.data()), a_Data.size());
+	m_Result.append(reinterpret_cast<const std::byte *>(a_Data.data()), ClampedLen);
 }

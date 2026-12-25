@@ -105,7 +105,7 @@ bool cMapSerializer::LoadMapFromNBT(const cParsedNBT & a_NBT)
 	CurrLine = a_NBT.FindChildByName(Data, "dimension");
 	if ((CurrLine >= 0) && (a_NBT.GetType(CurrLine) == TAG_Byte))
 	{
-		eDimension Dimension = static_cast<eDimension>(a_NBT.GetByte(CurrLine));
+		eDimension Dimension = static_cast<eDimension>(static_cast<Int8>(a_NBT.GetByte(CurrLine)));
 
 		if (Dimension != m_Map->m_World->GetDimension())
 		{
@@ -156,7 +156,11 @@ bool cMapSerializer::LoadMapFromNBT(const cParsedNBT & a_NBT)
 	CurrLine = a_NBT.FindChildByName(Data, "colors");
 	if ((CurrLine >= 0) && (a_NBT.GetType(CurrLine) == TAG_ByteArray))
 	{
-		memcpy(m_Map->m_Data.data(), a_NBT.GetData(CurrLine), NumPixels);
+		const size_t CopyLen = std::min<size_t>(NumPixels, a_NBT.GetDataLength(CurrLine));
+		if (CopyLen > 0)
+		{
+			memcpy(m_Map->m_Data.data(), a_NBT.GetData(CurrLine), CopyLen);
+		}
 	}
 
 	return true;
@@ -196,9 +200,10 @@ bool cIDCountSerializer::Load()
 	}
 
 	int CurrLine = NBT.FindChildByName(0, "map");
-	if (CurrLine >= 0)
+	if ((CurrLine >= 0) && (NBT.GetType(CurrLine) == TAG_Short))
 	{
-		m_MapCount = static_cast<unsigned int>(NBT.GetShort(CurrLine) + 1);
+		const Int16 MapNum = NBT.GetShort(CurrLine);
+		m_MapCount = (MapNum >= 0) ? static_cast<unsigned int>(MapNum + 1) : 0;
 	}
 	else
 	{

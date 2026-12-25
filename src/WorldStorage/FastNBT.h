@@ -123,6 +123,7 @@ enum class eNBTParseError
 	npArrayMissingLength,
 	npArrayInvalidLength,
 	npUnknownTag,
+	npMaxDepthExceeded,
 };
 
 // The following is required to make an error_code constructible from an eNBTParseError
@@ -165,34 +166,53 @@ public:
 	/** Returns the root tag of the hierarchy. */
 	int GetRoot(void) const { return 0; }
 
-	/** Returns the first child of the specified tag, or -1 if none / not applicable. */
-	int GetFirstChild (int a_Tag) const { return m_Tags[static_cast<size_t>(a_Tag)].m_FirstChild; }
-
-	/** Returns the last child of the specified tag, or -1 if none / not applicable. */
-	int GetLastChild  (int a_Tag) const { return m_Tags[static_cast<size_t>(a_Tag)].m_LastChild; }
-
-	/** Returns the next sibling of the specified tag, or -1 if none. */
-	int GetNextSibling(int a_Tag) const { return m_Tags[static_cast<size_t>(a_Tag)].m_NextSibling; }
-
-	/** Returns the previous sibling of the specified tag, or -1 if none. */
-	int GetPrevSibling(int a_Tag) const { return m_Tags[static_cast<size_t>(a_Tag)].m_PrevSibling; }
-
-	/** Returns the length of the tag's data, in bytes.
-	Not valid for Compound or List tags! */
-	size_t GetDataLength(int a_Tag) const
+	/** Returns true if a_Tag is a valid index into m_Tags. */
+	bool IsValidTag(int a_Tag) const
 	{
-		ASSERT(m_Tags[static_cast<size_t>(a_Tag)].m_Type != TAG_List);
-		ASSERT(m_Tags[static_cast<size_t>(a_Tag)].m_Type != TAG_Compound);
-		return m_Tags[static_cast<size_t>(a_Tag)].m_DataLength;
+		return ((a_Tag >= 0) && (static_cast<size_t>(a_Tag) < m_Tags.size()));
 	}
 
-	/** Returns the data stored in this tag.
-	Not valid for Compound or List tags! */
+	/** Returns the first child of the specified tag, or -1 if none / not applicable. */
+	int GetFirstChild (int a_Tag) const { return IsValidTag(a_Tag) ? m_Tags[static_cast<size_t>(a_Tag)].m_FirstChild : -1; }
+
+	/** Returns the last child of the specified tag, or -1 if none / not applicable. */
+	int GetLastChild  (int a_Tag) const { return IsValidTag(a_Tag) ? m_Tags[static_cast<size_t>(a_Tag)].m_LastChild : -1; }
+
+	/** Returns the next sibling of the specified tag, or -1 if none. */
+	int GetNextSibling(int a_Tag) const { return IsValidTag(a_Tag) ? m_Tags[static_cast<size_t>(a_Tag)].m_NextSibling : -1; }
+
+	/** Returns the previous sibling of the specified tag, or -1 if none. */
+	int GetPrevSibling(int a_Tag) const { return IsValidTag(a_Tag) ? m_Tags[static_cast<size_t>(a_Tag)].m_PrevSibling : -1; }
+
+	/** Returns the length of the tag's data, in bytes.
+	Returns 0 for invalid, Compound, or List tags. */
+	size_t GetDataLength(int a_Tag) const
+	{
+		if (!IsValidTag(a_Tag))
+		{
+			return 0;
+		}
+		const auto & Tag = m_Tags[static_cast<size_t>(a_Tag)];
+		if ((Tag.m_Type == TAG_List) || (Tag.m_Type == TAG_Compound))
+		{
+			return 0;
+		}
+		return Tag.m_DataLength;
+	}
+
+	/** Returns the data stored in this tag, or nullptr for invalid, Compound, or List tags. */
 	const std::byte * GetData(int a_Tag) const
 	{
-		ASSERT(m_Tags[static_cast<size_t>(a_Tag)].m_Type != TAG_List);
-		ASSERT(m_Tags[static_cast<size_t>(a_Tag)].m_Type != TAG_Compound);
-		return m_Data.data() + m_Tags[static_cast<size_t>(a_Tag)].m_DataStart;
+		if (!IsValidTag(a_Tag))
+		{
+			return nullptr;
+		}
+		const auto & Tag = m_Tags[static_cast<size_t>(a_Tag)];
+		if ((Tag.m_Type == TAG_List) || (Tag.m_Type == TAG_Compound))
+		{
+			return nullptr;
+		}
+		return m_Data.data() + Tag.m_DataStart;
 	}
 
 	/** Returns the direct child tag of the specified name, or -1 if no such tag. */
@@ -207,47 +227,66 @@ public:
 	/** Returns the child tag of the specified path (Name1 / Name2 / Name3...), or -1 if no such tag. */
 	int FindTagByPath(int a_Tag, const AString & a_Path) const;
 
-	eTagType GetType(int a_Tag) const { return m_Tags[static_cast<size_t>(a_Tag)].m_Type; }
+	eTagType GetType(int a_Tag) const { return IsValidTag(a_Tag) ? m_Tags[static_cast<size_t>(a_Tag)].m_Type : TAG_End; }
 
-	/** Returns the children type for a List tag; undefined on other tags. If list empty, returns TAG_End. */
+	/** Returns the children type for a List tag; returns TAG_End for empty or non-List tags. */
 	eTagType GetChildrenType(int a_Tag) const
 	{
-		ASSERT(m_Tags[static_cast<size_t>(a_Tag)].m_Type == TAG_List);
-		return (m_Tags[static_cast<size_t>(a_Tag)].m_FirstChild < 0) ? TAG_End : m_Tags[static_cast<size_t>(m_Tags[static_cast<size_t>(a_Tag)].m_FirstChild)].m_Type;
+		if (!IsValidTag(a_Tag) || (m_Tags[static_cast<size_t>(a_Tag)].m_Type != TAG_List))
+		{
+			return TAG_End;
+		}
+		const int FirstChild = m_Tags[static_cast<size_t>(a_Tag)].m_FirstChild;
+		return IsValidTag(FirstChild) ? m_Tags[static_cast<size_t>(FirstChild)].m_Type : TAG_End;
 	}
 
-	/** Returns the value stored in a Byte tag. Not valid for any other tag type. */
+	/** Returns the value stored in a Byte tag, or 0 for any other tag type. */
 	inline unsigned char GetByte(int a_Tag) const
 	{
-		ASSERT(m_Tags[static_cast<size_t>(a_Tag)].m_Type == TAG_Byte);
+		if (!IsValidTag(a_Tag) || (m_Tags[static_cast<size_t>(a_Tag)].m_Type != TAG_Byte))
+		{
+			return 0;
+		}
 		return static_cast<unsigned char>(m_Data[static_cast<size_t>(m_Tags[static_cast<size_t>(a_Tag)].m_DataStart)]);
 	}
 
-	/** Returns the value stored in a Short tag. Not valid for any other tag type. */
+	/** Returns the value stored in a Short tag, or 0 for any other tag type. */
 	inline Int16 GetShort(int a_Tag) const
 	{
-		ASSERT(m_Tags[static_cast<size_t>(a_Tag)].m_Type == TAG_Short);
+		if (!IsValidTag(a_Tag) || (m_Tags[static_cast<size_t>(a_Tag)].m_Type != TAG_Short))
+		{
+			return 0;
+		}
 		return NetworkBufToHost<Int16>(GetData(a_Tag));
 	}
 
-	/** Returns the value stored in an Int tag. Not valid for any other tag type. */
+	/** Returns the value stored in an Int tag, or 0 for any other tag type. */
 	inline Int32 GetInt(int a_Tag) const
 	{
-		ASSERT(m_Tags[static_cast<size_t>(a_Tag)].m_Type == TAG_Int);
+		if (!IsValidTag(a_Tag) || (m_Tags[static_cast<size_t>(a_Tag)].m_Type != TAG_Int))
+		{
+			return 0;
+		}
 		return NetworkBufToHost<Int32>(GetData(a_Tag));
 	}
 
-	/** Returns the value stored in a Long tag. Not valid for any other tag type. */
+	/** Returns the value stored in a Long tag, or 0 for any other tag type. */
 	inline Int64 GetLong(int a_Tag) const
 	{
-		ASSERT(m_Tags[static_cast<size_t>(a_Tag)].m_Type == TAG_Long);
+		if (!IsValidTag(a_Tag) || (m_Tags[static_cast<size_t>(a_Tag)].m_Type != TAG_Long))
+		{
+			return 0;
+		}
 		return NetworkBufToHost<Int64>(GetData(a_Tag));
 	}
 
-	/** Returns the value stored in a Float tag. Not valid for any other tag type. */
+	/** Returns the value stored in a Float tag, or 0.0f for any other tag type. */
 	inline float GetFloat(int a_Tag) const
 	{
-		ASSERT(m_Tags[static_cast<size_t>(a_Tag)].m_Type == TAG_Float);
+		if (!IsValidTag(a_Tag) || (m_Tags[static_cast<size_t>(a_Tag)].m_Type != TAG_Float))
+		{
+			return 0.0f;
+		}
 
 		// Cause a compile-time error if sizeof(float) != 4
 		// If your platform produces a compiler error here, you'll need to add code that manually decodes 32-bit floats
@@ -259,7 +298,7 @@ public:
 		return NetworkBufToHost<float>(GetData(a_Tag));
 	}
 
-	/** Returns the value stored in a Double tag. Not valid for any other tag type. */
+	/** Returns the value stored in a Double tag, or 0.0 for any other tag type. */
 	inline double GetDouble(int a_Tag) const
 	{
 		// Cause a compile-time error if sizeof(double) != 8
@@ -269,26 +308,37 @@ public:
 		UNUSED_VAR(Check1);
 		UNUSED_VAR(Check2);
 
-		ASSERT(m_Tags[static_cast<size_t>(a_Tag)].m_Type == TAG_Double);
+		if (!IsValidTag(a_Tag) || (m_Tags[static_cast<size_t>(a_Tag)].m_Type != TAG_Double))
+		{
+			return 0.0;
+		}
 		return NetworkBufToHost<double>(GetData(a_Tag));
 	}
 
-	/** Returns the value stored in a String tag. Not valid for any other tag type. */
+	/** Returns the value stored in a String tag, or empty string for any other tag type. */
 	inline AString GetString(int a_Tag) const
 	{
 		return AString(GetStringView(a_Tag));
 	}
 
-	/** Returns the value stored in a String tag. Not valid for any other tag type. */
+	/** Returns the value stored in a String tag, or empty string_view for any other tag type. */
 	inline std::string_view GetStringView(int a_Tag) const
 	{
-		ASSERT(m_Tags[static_cast<size_t>(a_Tag)].m_Type == TAG_String);
-		return { reinterpret_cast<const char *>(GetData(a_Tag)), GetDataLength(a_Tag) };
+		if (!IsValidTag(a_Tag) || (m_Tags[static_cast<size_t>(a_Tag)].m_Type != TAG_String))
+		{
+			return {};
+		}
+		const auto * Data = GetData(a_Tag);
+		return (Data != nullptr) ? std::string_view(reinterpret_cast<const char *>(Data), GetDataLength(a_Tag)) : std::string_view{};
 	}
 
-	/** Returns the tag's name. For tags that are not named, returns an empty string. */
+	/** Returns the tag's name. For tags that are not named or invalid, returns an empty string. */
 	inline AString GetName(int a_Tag) const
 	{
+		if (!IsValidTag(a_Tag))
+		{
+			return {};
+		}
 		AString res;
 		res.assign(reinterpret_cast<const char *>(m_Data.data()) + m_Tags[static_cast<size_t>(a_Tag)].m_NameStart, static_cast<size_t>(m_Tags[static_cast<size_t>(a_Tag)].m_NameLength));
 		return res;
@@ -303,11 +353,11 @@ protected:
 	// Used while parsing:
 	size_t m_Pos;
 
+	static constexpr size_t MAX_PARSE_DEPTH = 512;
+
 	eNBTParseError Parse(void);
 	eNBTParseError ReadString(size_t & a_StringStart, size_t & a_StringLen);  // Reads a simple string (2 bytes length + data), sets the string descriptors
-	eNBTParseError ReadCompound(void);  // Reads the latest tag as a compound
-	eNBTParseError ReadList(eTagType a_ChildrenType);  // Reads the latest tag as a list of items of type a_ChildrenType
-	eNBTParseError ReadTag(void);       // Reads the latest tag, depending on its m_Type setting
+	eNBTParseError ReadScalarTag(void);  // Reads the latest non-container tag, depending on its m_Type setting
 
 	/** Returns the minimum size, in bytes, of the specified tag type.
 	Used for sanity-checking. */

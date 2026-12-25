@@ -89,7 +89,7 @@ protected:
 
 	/** A MRU cache of MCA files.
 	Protected against multithreaded access by m_CS. */
-	std::list<std::shared_ptr<cMCAFile>> m_Files;
+	std::list<std::shared_ptr<cMCAFile>> m_Files TSA_GUARDED_BY(m_CS);
 
 	Compression::Extractor m_Extractor;
 	Compression::Compressor m_Compressor;
@@ -294,7 +294,7 @@ protected:
 	bool GetBlockEntityNBTPos(const cParsedNBT & a_NBT, int a_TagIdx, Vector3i & a_AbsPos);
 
 	/** Gets the correct MCA file either from cache or from disk, manages the m_MCAFiles cache; assumes m_CS is locked */
-	std::shared_ptr<cMCAFile> LoadMCAFile(const cChunkCoords & a_Chunk);
+	std::shared_ptr<cMCAFile> LoadMCAFile(const cChunkCoords & a_Chunk) TSA_REQUIRES(m_CS);
 
 	// cWSSchema overrides:
 	virtual bool LoadChunk(const cChunkCoords & a_Chunk) override;

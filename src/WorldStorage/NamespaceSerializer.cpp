@@ -559,7 +559,7 @@ AString NamespaceSerializer::Prettify(AString a_ID)
 	{
 		if (NextLetterCapitalized)
 		{
-			a_Letter = static_cast<char>(std::toupper(a_Letter));
+			a_Letter = static_cast<char>(std::toupper(static_cast<unsigned char>(a_Letter)));
 			NextLetterCapitalized = false;
 		}
 		else if (a_Letter == '_')

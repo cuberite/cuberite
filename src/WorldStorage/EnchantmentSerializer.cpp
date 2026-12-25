@@ -35,7 +35,6 @@ void EnchantmentSerializer::ParseFromNBT(cEnchantments & a_Enchantments, const c
 		LOGWARNING("%s: Invalid EnchListTag type: exp %d, got %d. Enchantments not parsed",
 			__FUNCTION__, TAG_List, a_NBT.GetType(a_EnchListTagIdx)
 		);
-		ASSERT(!"Bad EnchListTag type");
 		return;
 	}
 
@@ -45,7 +44,6 @@ void EnchantmentSerializer::ParseFromNBT(cEnchantments & a_Enchantments, const c
 		LOGWARNING("%s: Invalid NBT list children type: exp %d, got %d. Enchantments not parsed",
 			__FUNCTION__, TAG_Compound, a_NBT.GetChildrenType(a_EnchListTagIdx)
 		);
-		ASSERT(!"Bad EnchListTag children type");
 		return;
 	}
 
