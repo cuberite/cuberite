@@ -1206,7 +1206,7 @@ void cPluginLua::ClearWebTabs(void)
 	auto webAdmin = cRoot::Get()->GetWebAdmin();
 	if (webAdmin != nullptr)  // can be nullptr when shutting down the server
 	{
-		webAdmin->RemoveAllPluginWebTabs(m_Name);
+		webAdmin->RemoveAllPluginWebTabs(GetName());
 	}
 }
 

@@ -238,6 +238,7 @@ bool cServer::InitServer(cSettingsRepositoryInterface & a_Settings, bool a_Shoul
 
 bool cServer::RegisterForgeMod(const AString & a_ModName, const AString & a_ModVersion, UInt32 a_ProtocolVersionNumber)
 {
+	cCSLock Lock(m_CSForgeMods);
 	auto & Mods = RegisteredForgeMods(a_ProtocolVersionNumber);
 
 	return Mods.insert({a_ModName, a_ModVersion}).second;
@@ -249,6 +250,7 @@ bool cServer::RegisterForgeMod(const AString & a_ModName, const AString & a_ModV
 
 void cServer::UnregisterForgeMod(const AString & a_ModName, UInt32 a_ProtocolVersionNumber)
 {
+	cCSLock Lock(m_CSForgeMods);
 	auto & Mods = RegisteredForgeMods(a_ProtocolVersionNumber);
 
 	auto it = Mods.find(a_ModName);
@@ -268,9 +270,7 @@ AStringMap & cServer::RegisteredForgeMods(const UInt32 a_Protocol)
 
 	if (it == m_ForgeModsByVersion.end())
 	{
-		AStringMap mods;
-		m_ForgeModsByVersion.insert({a_Protocol, mods});
-		return m_ForgeModsByVersion.find(a_Protocol)->second;
+		return m_ForgeModsByVersion.emplace(a_Protocol, AStringMap{}).first->second;
 	}
 
 	return it->second;
@@ -280,9 +280,15 @@ AStringMap & cServer::RegisteredForgeMods(const UInt32 a_Protocol)
 
 
 
-const AStringMap & cServer::GetRegisteredForgeMods(const UInt32 a_Protocol)
+AStringMap cServer::GetRegisteredForgeMods(const UInt32 a_Protocol)
 {
-	return RegisteredForgeMods(a_Protocol);
+	cCSLock Lock(m_CSForgeMods);
+	const auto it = m_ForgeModsByVersion.find(a_Protocol);
+	if (it == m_ForgeModsByVersion.end())
+	{
+		return {};
+	}
+	return it->second;
 }
 
 
@@ -294,7 +300,7 @@ bool cServer::IsPlayerInQueue(const AString & a_Username)
 	cCSLock Lock(m_CSClients);
 	for (const auto & client : m_Clients)
 	{
-		if ((client->GetUsername()).compare(a_Username) == 0)
+		if (client->HasUsername(a_Username))
 		{
 			return true;
 		}
@@ -354,7 +360,10 @@ void cServer::Tick(float a_Dt)
 
 void cServer::TickClients(float a_Dt)
 {
-	cClientHandlePtrs RemoveClients;
+	// Drain moved clients and snapshot active clients under m_CSClients, then tick outside
+	// the lock so m_CSClients remains a strict leaf lock (prevents AB-BA deadlocks with Lua
+	// plugin states acquired during ServerTick -> CallHookLogin / CallHookHandshake / Forge):
+	cClientHandlePtrs ClientsToTick;
 	{
 		cCSLock Lock(m_CSClients);
 
@@ -372,12 +381,21 @@ void cServer::TickClients(float a_Dt)
 		}  // for itr - m_ClientsToRemove[]
 		m_ClientsToRemove.clear();
 
-		// Tick the remaining clients, take out those that have been destroyed into RemoveClients
+		ClientsToTick = m_Clients;
+	}
+
+	for (const auto & Client : ClientsToTick)
+	{
+		Client->ServerTick(a_Dt);
+	}
+	ClientsToTick.clear();
+
+	cClientHandlePtrs RemoveClients;
+	{
+		cCSLock Lock(m_CSClients);
 		for (auto itr = m_Clients.begin(); itr != m_Clients.end();)
 		{
 			auto & Client = *itr;
-
-			Client->ServerTick(a_Dt);
 			if (Client->IsDestroyed())
 			{
 				// Delete the client later, when CS is not held, to avoid deadlock: https://forum.cuberite.org/thread-374.html
@@ -385,9 +403,8 @@ void cServer::TickClients(float a_Dt)
 				itr = m_Clients.erase(itr);
 				continue;
 			}
-
 			++itr;
-		}  // for itr - m_Clients[]
+		}
 	}
 
 	// Delete the clients that have been destroyed
@@ -430,14 +447,15 @@ bool cServer::Start(void)
 
 bool cServer::Command(cClientHandle & a_Client, AString & a_Cmd)
 {
-	bool Res = cRoot::Get()->DoWithPlayerByUUID(
-		a_Client.GetUUID(),
-		[&](cPlayer & a_Player)
-		{
-			return cRoot::Get()->GetPluginManager()->CallHookChat(a_Player, a_Cmd);
-		}
-	);
-	return Res;
+	// Called on the world tick thread from cClientHandle::HandleChat; call the plugin hook directly
+	// without acquiring cWorld::cLock via DoWithPlayerByUUID to avoid an AB-BA deadlock between
+	// World chunkmap and Lua plugin locks (GH #4491 / #3706):
+	cPlayer * Player = a_Client.GetPlayer();
+	if (Player == nullptr)
+	{
+		return false;
+	}
+	return cRoot::Get()->GetPluginManager()->CallHookChat(*Player, a_Cmd);
 }
 
 
@@ -685,13 +703,16 @@ void cServer::Shutdown(void)
 	// Save all chunks in all worlds, wait for chunks to be sent to the ChunkStorage queue for each world:
 	cRoot::Get()->SaveAllChunksNow();
 
-	// Remove all clients:
-	cCSLock Lock(m_CSClients);
-	for (auto itr = m_Clients.begin(); itr != m_Clients.end(); ++itr)
+	// Remove all clients (release m_CSClients before Destroy() to preserve leaf lock ordering):
+	cClientHandlePtrs ClientsToDestroy;
 	{
-		(*itr)->Destroy();
+		cCSLock Lock(m_CSClients);
+		ClientsToDestroy.swap(m_Clients);
 	}
-	m_Clients.clear();
+	for (auto & Client : ClientsToDestroy)
+	{
+		Client->Destroy();
+	}
 }
 
 
@@ -700,14 +721,22 @@ void cServer::Shutdown(void)
 
 void cServer::KickUser(int a_ClientID, const AString & a_Reason)
 {
-	cCSLock Lock(m_CSClients);
-	for (auto itr = m_Clients.begin(); itr != m_Clients.end(); ++itr)
+	cClientHandlePtr Target;
 	{
-		if ((*itr)->GetUniqueID() == a_ClientID)
+		cCSLock Lock(m_CSClients);
+		for (auto itr = m_Clients.begin(); itr != m_Clients.end(); ++itr)
 		{
-			(*itr)->Kick(a_Reason);
+			if ((*itr)->GetUniqueID() == a_ClientID)
+			{
+				Target = *itr;
+				break;
+			}
 		}
-	}  // for itr - m_Clients[]
+	}
+	if (Target != nullptr)
+	{
+		Target->Kick(a_Reason);
+	}
 }
 
 
@@ -716,23 +745,33 @@ void cServer::KickUser(int a_ClientID, const AString & a_Reason)
 
 void cServer::AuthenticateUser(int a_ClientID, AString && a_Username, const cUUID & a_UUID, Json::Value && a_Properties)
 {
-	cCSLock Lock(m_CSClients);
-
-	// Check max players condition within lock (expect server and authenticator thread to both call here)
-	if (GetNumPlayers() >= GetMaxPlayers())
+	cClientHandlePtr Target;
+	bool ServerFull = false;
 	{
-		KickUser(a_ClientID, "The server is currently full :(" "\n" "Try again later?");
-		return;
-	}
+		cCSLock Lock(m_CSClients);
 
-	for (const auto & Client : m_Clients)
-	{
-		if (Client->GetUniqueID() == a_ClientID)
+		// Check max players condition within lock (expect server and authenticator thread to both call here)
+		ServerFull = (GetNumPlayers() >= GetMaxPlayers());
+		for (const auto & Client : m_Clients)
 		{
-			Client->Authenticate(std::move(a_Username), a_UUID, std::move(a_Properties));
-			return;
+			if (Client->GetUniqueID() == a_ClientID)
+			{
+				Target = Client;
+				break;
+			}
 		}
 	}
+
+	if (Target == nullptr)
+	{
+		return;
+	}
+	if (ServerFull)
+	{
+		Target->Kick("The server is currently full :(" "\n" "Try again later?");
+		return;
+	}
+	Target->Authenticate(std::move(a_Username), a_UUID, std::move(a_Properties));
 }
 
 

@@ -21,7 +21,7 @@ cPlugin::cPlugin(const AString & a_FolderName) :
 
 cPlugin::~cPlugin()
 {
-	LOGD("Destroying plugin \"%s\".", m_Name.c_str());
+	LOGD("Destroying plugin \"%s\".", GetName().c_str());
 }
 
 
@@ -35,8 +35,31 @@ void cPlugin::Unload(void)
 	pm->RemovePluginConsoleCommands(this);
 	pm->RemoveHooks(this);
 	OnDisable();
-	m_Status = cPluginManager::psUnloaded;
-	m_LoadError.clear();
+	{
+		cCSLock Lock(m_CSMeta);
+		m_LoadError.clear();
+	}
+	m_Status.store(cPluginManager::psUnloaded, std::memory_order_release);
+}
+
+
+
+
+
+AString cPlugin::GetName(void) const
+{
+	cCSLock Lock(m_CSMeta);
+	return m_Name;
+}
+
+
+
+
+
+void cPlugin::SetName(const AString & a_Name)
+{
+	cCSLock Lock(m_CSMeta);
+	m_Name = a_Name;
 }
 
 
@@ -52,10 +75,23 @@ AString cPlugin::GetLocalFolder(void) const
 
 
 
+AString cPlugin::GetLoadError(void) const
+{
+	cCSLock Lock(m_CSMeta);
+	return m_LoadError;
+}
+
+
+
+
+
 void cPlugin::SetLoadError(const AString & a_LoadError)
 {
-	m_Status = cPluginManager::psError;
-	m_LoadError = a_LoadError;
+	{
+		cCSLock Lock(m_CSMeta);
+		m_LoadError = a_LoadError;
+	}
+	m_Status.store(cPluginManager::psError, std::memory_order_release);
 }
 
 
