@@ -91,11 +91,11 @@ add_test(NAME LuaThreadStress-test WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
 
 if(WIN32)
 	add_custom_command(
-			TARGET LuaThreadStress  POST_BUILD
-			COMMAND ${CMAKE_COMMAND} -E copy
-			${CMAKE_BINARY_DIR}/Server/lua51.dll # Source
-			${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${CMAKE_BUILD_TYPE}/) # Destination
-	message("Copying lua51.dll from " ${CMAKE_BINARY_DIR}/Server/lua51.dll " to " ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/${CMAKE_BUILD_TYPE}/)
+		TARGET LuaThreadStress POST_BUILD
+		COMMAND ${CMAKE_COMMAND} -E copy_if_different
+			"$<TARGET_FILE:lualib>"
+			"$<TARGET_FILE_DIR:LuaThreadStress>"
+	)
 endif()
 
 

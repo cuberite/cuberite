@@ -55,7 +55,12 @@ public:
 
 	inline void Normalize(void)
 	{
-		double Len = 1.0 / Length();
+		double L = Length();
+		if (L == 0.0)
+		{
+			return;
+		}
+		double Len = 1.0 / L;
 
 		x = static_cast<T>(x * Len);
 		y = static_cast<T>(y * Len);
@@ -64,7 +69,12 @@ public:
 
 	inline Vector3<T> NormalizeCopy(void) const
 	{
-		double Len = 1.0 / Length();
+		double L = Length();
+		if (L == 0.0)
+		{
+			return Vector3<T>(0, 0, 0);
+		}
+		double Len = 1.0 / L;
 
 		return Vector3<T>(
 			static_cast<T>(x * Len),
@@ -79,7 +89,13 @@ public:
 	Removed from LuaAPI, because Lua doesn't need distinguishing from the other overload. */
 	inline void NormalizeCopy(Vector3<T> & a_Rhs) const
 	{
-		double Len = 1.0 / Length();
+		double L = Length();
+		if (L == 0.0)
+		{
+			a_Rhs.Set(0, 0, 0);
+			return;
+		}
+		double Len = 1.0 / L;
 
 		a_Rhs.Set(
 			static_cast<T>(x * Len),
@@ -416,14 +432,14 @@ class fmt::formatter<Vector3<What>> : public fmt::formatter<What>
 	using Super = fmt::formatter<What>;
 
 	template <typename FormatContext, size_t Len>
-	void Write(FormatContext & a_Ctx, const char (& a_Str)[Len])
+	void Write(FormatContext & a_Ctx, const char (& a_Str)[Len]) const
 	{
 		const auto Itr = std::copy_n(&a_Str[0], Len - 1, a_Ctx.out());
 		a_Ctx.advance_to(Itr);
 	}
 
 	template <typename FormatContext>
-	void Write(FormatContext & a_Ctx, const What & a_Arg)
+	void Write(FormatContext & a_Ctx, const What & a_Arg) const
 	{
 		const auto Itr = Super::format(a_Arg, a_Ctx);
 		a_Ctx.advance_to(Itr);
@@ -432,7 +448,7 @@ class fmt::formatter<Vector3<What>> : public fmt::formatter<What>
 public:
 
 	template <typename FormatContext>
-	auto format(const Vector3<What> & a_Vec, FormatContext & a_Ctx)
+	auto format(const Vector3<What> & a_Vec, FormatContext & a_Ctx) const
 	{
 		Write(a_Ctx, "{");
 		Write(a_Ctx, a_Vec.x);

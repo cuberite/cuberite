@@ -25,8 +25,8 @@ public:
 
 	/** Parses the certificate chain data into the context.
 	The certificate can be DER- or PEM-encoded.
-	Returns 0 on succes, or mbedTLS error code on failure. */
-	int Parse(const void * a_CertContents, size_t a_Size);
+	Returns 0 on success, or mbedTLS error code on failure. */
+	[[nodiscard]] int Parse(const void * a_CertContents, size_t a_Size);
 
 protected:
 	mbedtls_x509_crt m_Cert;

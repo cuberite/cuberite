@@ -5,6 +5,7 @@
 
 #include "Globals.h"
 
+#include <cctype>
 #include "Endianness.h"
 #include "fmt/printf.h"
 
@@ -219,7 +220,7 @@ AString TrimString(const AString & str)
 
 AString & InPlaceLowercase(AString & s)
 {
-	std::transform(s.begin(), s.end(), s.begin(), ::tolower);
+	std::transform(s.begin(), s.end(), s.begin(), [](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); });
 	return s;
 }
 
@@ -229,7 +230,7 @@ AString & InPlaceLowercase(AString & s)
 
 AString & InPlaceUppercase(AString & s)
 {
-	std::transform(s.begin(), s.end(), s.begin(), ::toupper);
+	std::transform(s.begin(), s.end(), s.begin(), [](char c) { return static_cast<char>(std::toupper(static_cast<unsigned char>(c))); });
 	return s;
 }
 
@@ -241,7 +242,7 @@ AString StrToLower(const AString & s)
 {
 	AString res;
 	res.resize(s.size());
-	std::transform(s.begin(), s.end(), res.begin(), ::tolower);
+	std::transform(s.begin(), s.end(), res.begin(), [](char c) { return static_cast<char>(std::tolower(static_cast<unsigned char>(c))); });
 	return res;
 }
 
@@ -253,7 +254,7 @@ AString StrToUpper(const AString & s)
 {
 	AString res;
 	res.resize(s.size());
-	std::transform(s.begin(), s.end(), res.begin(), ::toupper);
+	std::transform(s.begin(), s.end(), res.begin(), [](char c) { return static_cast<char>(std::toupper(static_cast<unsigned char>(c))); });
 	return res;
 }
 
@@ -287,8 +288,8 @@ size_t RateCompareString(const AString & s1, const AString & s2)
 
 	for (size_t i = 0; i < s1Length; i++)
 	{
-		char c1 = static_cast<char>(toupper(s1[i]));
-		char c2 = static_cast<char>(toupper(s2[i]));
+		char c1 = static_cast<char>(toupper(static_cast<unsigned char>(s1[i])));
+		char c2 = static_cast<char>(toupper(static_cast<unsigned char>(s2[i])));
 		if (c1 == c2)
 		{
 			++MatchedLetters;
@@ -365,7 +366,7 @@ AString UnicodeCharToUtf8(unsigned a_UnicodeChar)
 			static_cast<char>(128 + a_UnicodeChar % 64),
 		};
 	}
-	else if (a_UnicodeChar - 0xd800 < 0x800)
+	else if ((a_UnicodeChar >= 0xd800) && (a_UnicodeChar <= 0xdfff))
 	{
 		// Error
 		return AString();
@@ -642,7 +643,7 @@ AString & CreateHexDump(AString & a_Out, const void * a_Data, size_t a_Size, siz
 		auto HexStr = fmt::string_view(Hex.data(), Hex.size());
 		auto CharsStr = fmt::string_view(Chars.data(), Chars.size());
 		fmt::format_to(
-			Output, "{0:08x}: {1:{2}}   {3}\n",
+			std::back_inserter(Output), "{0:08x}: {1:{2}}   {3}\n",
 			i, HexStr, a_BytesPerLine * 3, CharsStr
 		);
 
@@ -791,7 +792,7 @@ AString URLEncode(const AString & a_Text)
 	static const char HEX[] = "0123456789ABCDEF";
 	for (size_t i = 0; i < len; ++i)
 	{
-		if (isalnum(a_Text[i]))
+		if (isalnum(static_cast<unsigned char>(a_Text[i])))
 		{
 			res.push_back(a_Text[i]);
 		}
@@ -1028,5 +1029,5 @@ bool StringToFloat(const AString & a_String, float & a_Num)
 
 bool IsOnlyWhitespace(const AString & a_String)
 {
-	return std::all_of(a_String.cbegin(), a_String.cend(), isspace);
+	return std::all_of(a_String.cbegin(), a_String.cend(), [](char c) { return std::isspace(static_cast<unsigned char>(c)) != 0; });
 }
