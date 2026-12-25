@@ -166,7 +166,11 @@ public:
 
 	/** Returns a copy of all the registered web tabs.
 	Exported to Lua in ManualBindings.cpp. */
-	cWebTabPtrs GetAllWebTabs(void) { return m_WebTabs; }
+	cWebTabPtrs GetAllWebTabs(void)
+	{
+		cCSLock Lock(m_CS);
+		return m_WebTabs;
+	}
 
 	/** Removes all WebTabs registered by the specified plugin. */
 	void RemoveAllPluginWebTabs(const AString & a_PluginName);
@@ -223,24 +227,24 @@ public:
 
 protected:
 
-	/** Protects m_WebTabs, m_TemplateScript, m_LoginTemplate and m_IniFile against multithreaded access. */
+	/** Protects m_WebTabs, m_LoginPage and m_IniFile against multithreaded access. */
 	cCriticalSection m_CS;
 
 	/** All registered WebTab handlers.
 	Protected against multithreaded access by m_CS. */
-	cWebTabPtrs m_WebTabs;
+	cWebTabPtrs m_WebTabs TSA_GUARDED_BY(m_CS);
 
 	/** The Lua template script to provide templates.
-	Protected against multithreaded access by m_CS. */
+	Protected against multithreaded access by its own internal cLuaState::m_CS (never acquired under m_CS). */
 	cLuaState m_TemplateScript;
 
 	/** The HTML page that provides the login.
 	Protected against multithreaded access by m_CS. */
-	AString m_LoginPage;
+	AString m_LoginPage TSA_GUARDED_BY(m_CS);
 
 	/** The webadmin.ini file, used for the settings and allowed logins.
 	Protected against multithreaded access by m_CS. */
-	cIniFile m_IniFile;
+	cIniFile m_IniFile TSA_GUARDED_BY(m_CS);
 
 	/** Set to true if Init() succeeds and the webadmin isn't to be disabled */
 	bool m_IsInitialized;
@@ -258,10 +262,10 @@ protected:
 	/** Loads webadmin.ini into m_IniFile.
 	Creates a default file if it doesn't exist.
 	Returns true if webadmin is enabled, false if disabled. */
-	bool LoadIniFile(void);
+	bool LoadIniFile(void) TSA_REQUIRES(m_CS);
 
 	/** Checks inside the webadmin.ini file if there are users configured. */
-	bool HasUsers();
+	bool HasUsers() TSA_REQUIRES(m_CS);
 
 	/** Handles requests coming to the "/webadmin" or "/~webadmin" URLs */
 	void HandleWebadminRequest(cHTTPServerConnection & a_Connection, cHTTPIncomingRequest & a_Request);

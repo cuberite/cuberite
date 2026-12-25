@@ -33,19 +33,47 @@ cHTTPMessage::cHTTPMessage(eKind a_Kind) :
 
 
 
+static AString SanitizeHeaderField(const AString & a_Str)
+{
+	AString Clean;
+	Clean.reserve(a_Str.size());
+	for (char Ch : a_Str)
+	{
+		if ((Ch != '\r') && (Ch != '\n') && (Ch != '\0'))
+		{
+			Clean.push_back(Ch);
+		}
+	}
+	return Clean;
+}
+
+
+
+
+
+void cHTTPMessage::SetContentType(const AString & a_ContentType)
+{
+	m_ContentType = SanitizeHeaderField(a_ContentType);
+}
+
+
+
+
+
 void cHTTPMessage::AddHeader(const AString & a_Key, const AString & a_Value)
 {
-	auto Key = StrToLower(a_Key);
+	auto Key = StrToLower(SanitizeHeaderField(a_Key));
+	const auto CleanValue = SanitizeHeaderField(a_Value);
 	auto itr = m_Headers.find(Key);
 	if (itr == m_Headers.end())
 	{
-		m_Headers[Key] = a_Value;
+		m_Headers[Key] = CleanValue;
 	}
 	else
 	{
 		// The header-field key is specified multiple times, combine into comma-separated list (RFC 2616 @ 4.2)
 		itr->second.append(", ");
-		itr->second.append(a_Value);
+		itr->second.append(CleanValue);
 	}
 
 	// Special processing for well-known headers:
@@ -85,7 +113,8 @@ void cHTTPOutgoingResponse::AppendToData(AString & a_DataStream) const
 	a_DataStream.append("\r\n");
 	for (auto itr = m_Headers.cbegin(), end = m_Headers.cend(); itr != end; ++itr)
 	{
-		if ((itr->first == "Content-Type") || (itr->first == "Content-Length"))
+		const auto LowerKey = StrToLower(itr->first);
+		if ((LowerKey == "content-type") || (LowerKey == "content-length") || (LowerKey == "transfer-encoding"))
 		{
 			continue;
 		}

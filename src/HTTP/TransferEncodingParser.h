@@ -57,7 +57,8 @@ public:
 	static cTransferEncodingParserPtr Create(
 		cCallbacks & a_Callbacks,
 		const AString & a_TransferEncoding,
-		size_t a_ContentLength
+		size_t a_ContentLength,
+		bool a_AllowObsFold = false
 	);
 
 protected:
