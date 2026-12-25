@@ -125,11 +125,13 @@ private:
 				break;
 			}
 		}
-		// We should always get a valid CheckHeight
-		ASSERT(CheckHeight != 0);
+		if (CheckHeight == 0)
+		{
+			return false;
+		}
 
 		// Don't grow a tree if we don't have enough space left above it in the chunk
-		if ((a_RelY + CheckHeight) > cChunkDef::Height)
+		if ((a_RelY + CheckHeight) >= cChunkDef::Height)
 		{
 			return false;
 		}

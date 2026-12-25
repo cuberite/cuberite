@@ -59,8 +59,8 @@ public:
 			case E_BLOCK_END_PORTAL_FRAME:
 			case E_BLOCK_SOULSAND:
 			{
-				// Exceptional vanilla behaviour
-				return true;
+				// Exceptional vanilla behaviour (can be placed on top or sides, never on the bottom face)
+				return (a_BlockFace != BLOCK_FACE_YM);
 			}
 			case E_BLOCK_GLASS:
 			case E_BLOCK_STAINED_GLASS:

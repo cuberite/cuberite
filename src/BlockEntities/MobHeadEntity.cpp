@@ -59,13 +59,23 @@ void cMobHeadEntity::SetOwner(const cPlayer & a_Owner)
 	m_OwnerUUID = a_Owner.GetUUID();
 
 	const Json::Value & Properties = a_Owner.GetClientHandle()->GetProperties();
-	for (auto & Node : Properties)
+	if (Properties.isArray())
 	{
-		if (Node.get("name", "").asString() == "textures")
+		for (const auto & Node : Properties)
 		{
-			m_OwnerTexture = Node.get("value", "").asString();
-			m_OwnerTextureSignature = Node.get("signature", "").asString();
-			break;
+			if (!Node.isObject())
+			{
+				continue;
+			}
+			const auto & NameVal = Node["name"];
+			if (NameVal.isString() && (NameVal.asString() == "textures"))
+			{
+				const auto & ValueVal = Node["value"];
+				const auto & SigVal = Node["signature"];
+				m_OwnerTexture = ValueVal.isString() ? ValueVal.asString() : "";
+				m_OwnerTextureSignature = SigVal.isString() ? SigVal.asString() : "";
+				break;
+			}
 		}
 	}
 }

@@ -559,8 +559,8 @@ public:
 	The blocks in range (a_BlockX - a_Range, a_BlockX + a_Range) are sent (NY-metric). */
 	void SendBlocksAround(Vector3i a_BlockPos, int a_Range = 1);
 
-	bool HasSkinPart(eSkinPart a_Part) const { return (m_SkinParts & a_Part) != 0; }
-	int GetSkinParts(void) const { return m_SkinParts; }
+	bool HasSkinPart(eSkinPart a_Part) const { return (m_SkinParts.load(std::memory_order_relaxed) & a_Part) != 0; }
+	int GetSkinParts(void) const { return m_SkinParts.load(std::memory_order_relaxed); }
 	void SetSkinParts(int a_Parts);
 
 	// tolua_end
@@ -679,6 +679,9 @@ private:
 
 	std::shared_ptr<cClientHandle> m_ClientHandle;
 
+	/** Immutable copy of the client's authenticated username, captured at player construction. */
+	const AString m_PlayerName;
+
 	cSlotNums m_InventoryPaintSlots;
 
 	/** Max speed, relative to the game default.
@@ -708,7 +711,7 @@ private:
 	bool m_IsFrozen;
 
 	/** Whether the player is left-handed, or right-handed. */
-	bool m_IsLeftHanded;
+	std::atomic<bool> m_IsLeftHanded;
 
 	/** Was the player frozen manually by a plugin or automatically by the server? */
 	bool m_IsManuallyFrozen;
@@ -748,7 +751,7 @@ private:
 	AString m_CustomName;
 
 	/** Displayed skin part bit mask */
-	int m_SkinParts;
+	std::atomic<int> m_SkinParts;
 
 	/** List on known recipes as Ids */
 	std::set<UInt32> m_KnownRecipes;
