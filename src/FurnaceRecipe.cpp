@@ -115,7 +115,7 @@ void cFurnaceRecipe::AddFuelFromLine(const AString & a_Line, unsigned int a_Line
 {
 	AString Line(a_Line);
 	Line.erase(Line.begin());  // Remove the beginning "!"
-	Line.erase(std::remove_if(Line.begin(), Line.end(), isspace), Line.end());
+	Line.erase(std::remove_if(Line.begin(), Line.end(), [](char c) { return std::isspace(static_cast<unsigned char>(c)) != 0; }), Line.end());
 
 	std::unique_ptr<cItem> Item = std::make_unique<cItem>();
 	int BurnTime;
@@ -123,7 +123,7 @@ void cFurnaceRecipe::AddFuelFromLine(const AString & a_Line, unsigned int a_Line
 	const AStringVector & Sides = StringSplit(Line, "=");
 	if (Sides.size() != 2)
 	{
-		LOGWARNING("furnace.txt: line %d: A single '=' was expected, got %zu", a_LineNum, Sides.size() - 1);
+		LOGWARNING("furnace.txt: line %d: A single '=' was expected, got %zu", a_LineNum, Sides.empty() ? 0 : (Sides.size() - 1));
 		LOGINFO("Offending line: \"%s\"", a_Line.c_str());
 		return;
 	}
@@ -156,7 +156,7 @@ void cFurnaceRecipe::AddFuelFromLine(const AString & a_Line, unsigned int a_Line
 void cFurnaceRecipe::AddRecipeFromLine(const AString & a_Line, unsigned int a_LineNum)
 {
 	AString Line(a_Line);
-	Line.erase(std::remove_if(Line.begin(), Line.end(), isspace), Line.end());
+	Line.erase(std::remove_if(Line.begin(), Line.end(), [](char c) { return std::isspace(static_cast<unsigned char>(c)) != 0; }), Line.end());
 
 	int CookTime = 200;
 	float Reward = 0;
@@ -166,15 +166,15 @@ void cFurnaceRecipe::AddRecipeFromLine(const AString & a_Line, unsigned int a_Li
 	const AStringVector & Sides = StringSplit(Line, "=");
 	if (Sides.size() != 2)
 	{
-		LOGWARNING("furnace.txt: line %d: A single '=' was expected, got %zu", a_LineNum, Sides.size() - 1);
+		LOGWARNING("furnace.txt: line %d: A single '=' was expected, got %zu", a_LineNum, Sides.empty() ? 0 : (Sides.size() - 1));
 		LOGINFO("Offending line: \"%s\"", a_Line.c_str());
 		return;
 	}
 
 	const AStringVector & InputSplit = StringSplit(Sides[0], "@");
-	if (!ParseItem(InputSplit[0], *InputItem))
+	if (InputSplit.empty() || !ParseItem(InputSplit[0], *InputItem))
 	{
-		LOGWARNING("furnace.txt: line %d: Cannot parse input item \"%s\".", a_LineNum, InputSplit[0].c_str());
+		LOGWARNING("furnace.txt: line %d: Cannot parse input item \"%s\".", a_LineNum, InputSplit.empty() ? "" : InputSplit[0].c_str());
 		LOGINFO("Offending line: \"%s\"", a_Line.c_str());
 		return;
 	}
@@ -189,9 +189,9 @@ void cFurnaceRecipe::AddRecipeFromLine(const AString & a_Line, unsigned int a_Li
 		}
 	}
 	const AStringVector & OutputSplit = StringSplit(Sides[1], "$");
-	if (!ParseItem(OutputSplit[0], *OutputItem))
+	if (OutputSplit.empty() || !ParseItem(OutputSplit[0], *OutputItem))
 	{
-		LOGWARNING("furnace.txt: line %d: Cannot parse output item \"%s\".", a_LineNum, OutputSplit[0].c_str());
+		LOGWARNING("furnace.txt: line %d: Cannot parse output item \"%s\".", a_LineNum, OutputSplit.empty() ? "" : OutputSplit[0].c_str());
 		LOGINFO("Offending line: \"%s\"", a_Line.c_str());
 		return;
 	}
@@ -221,9 +221,17 @@ bool cFurnaceRecipe::ParseItem(const AString & a_String, cItem & a_Item)
 	AString ItemString = a_String;
 
 	const AStringVector & SplitAmount = StringSplit(ItemString, ",");
+	if (SplitAmount.empty())
+	{
+		return false;
+	}
 	ItemString = SplitAmount[0];
 
 	const AStringVector & SplitMeta = StringSplit(ItemString, ":");
+	if (SplitMeta.empty())
+	{
+		return false;
+	}
 	ItemString = SplitMeta[0];
 
 	if (!StringToItem(ItemString, a_Item))

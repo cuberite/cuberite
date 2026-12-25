@@ -341,6 +341,10 @@ const std::map<AString, UInt32> & cCraftingRecipes::GetRecipeNameMap()
 
 cCraftingRecipes::cRecipe * cCraftingRecipes::GetRecipeById(UInt32 a_RecipeId)
 {
+	if (a_RecipeId >= m_Recipes.size())
+	{
+		return nullptr;
+	}
 	return m_Recipes[a_RecipeId];
 }
 
@@ -452,12 +456,12 @@ void cCraftingRecipes::AddRecipeLine(int a_LineNum, const AString & a_RecipeLine
 {
 	// Remove any spaces within the line:
 	AString RecipeLine(a_RecipeLine);
-	RecipeLine.erase(std::remove_if(RecipeLine.begin(), RecipeLine.end(), isspace), RecipeLine.end());
+	RecipeLine.erase(std::remove_if(RecipeLine.begin(), RecipeLine.end(), [](char c) { return std::isspace(static_cast<unsigned char>(c)) != 0; }), RecipeLine.end());
 
 	AStringVector Sides = StringSplit(RecipeLine, "=");
 	if (Sides.size() != 2)
 	{
-		LOGWARNING("crafting.txt: line %d: A single '=' was expected, got %zu", a_LineNum, Sides.size() - 1);
+		LOGWARNING("crafting.txt: line %d: A single '=' was expected, got %zu", a_LineNum, Sides.empty() ? 0 : (Sides.size() - 1));
 		LOGINFO("Offending line: \"%s\"", a_RecipeLine.c_str());
 		return;
 	}
@@ -465,6 +469,12 @@ void cCraftingRecipes::AddRecipeLine(int a_LineNum, const AString & a_RecipeLine
 	std::unique_ptr<cCraftingRecipes::cRecipe> Recipe = std::make_unique<cCraftingRecipes::cRecipe>();
 
 	AStringVector RecipeSplit = StringSplit(Sides[0], ":");
+	if (RecipeSplit.empty())
+	{
+		LOGWARNING("crafting.txt: line %d: Result is empty, ignoring the recipe.", a_LineNum);
+		LOGINFO("Offending line: \"%s\"", a_RecipeLine.c_str());
+		return;
+	}
 	const auto * resultPart = &RecipeSplit[0];
 	if (RecipeSplit.size() > 1)
 	{

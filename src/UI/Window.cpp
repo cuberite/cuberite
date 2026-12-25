@@ -312,6 +312,8 @@ bool cWindow::ClosedByPlayer(cPlayer & a_Player, bool a_CanRefuse)
 		a_Player.TossHeldItem(a_Player.GetDraggingItem().m_ItemCount);
 	}
 
+	a_Player.ClearInventoryPaintSlots();
+
 	cClientHandle * ClientHandle = a_Player.GetClientHandle();
 	if (ClientHandle != nullptr)
 	{
@@ -418,12 +420,17 @@ void cWindow::SetProperty(size_t a_Property, short a_Value)
 
 void cWindow::OwnerDestroyed()
 {
-	// Close window for each player. Note that the last one needs special handling
-	while (m_OpenedBy.size() > 1)
+	// Snapshot opened players under lock (the final CloseWindow() may destroy `this`),
+	// and guard against an empty m_OpenedBy list:
+	cPlayerList Players;
 	{
-		(*m_OpenedBy.begin())->CloseWindow();
+		cCSLock Lock(m_CS);
+		Players = m_OpenedBy;
 	}
-	(*m_OpenedBy.begin())->CloseWindow();
+	for (auto * Player : Players)
+	{
+		Player->CloseWindow();
+	}
 }
 
 
@@ -621,7 +628,19 @@ void cWindow::OnPaintBegin(cPlayer & a_Player)
 
 void cWindow::OnPaintProgress(cPlayer & a_Player, int a_SlotNum)
 {
-	// Add the slot to the internal structures for inventory painting by the specified player
+	// Validate slot index and prevent duplicate or unbounded paint slot lists:
+	if ((a_SlotNum < 0) || (a_SlotNum >= GetNumSlots()))
+	{
+		return;
+	}
+	const cSlotNums & SlotNums = a_Player.GetInventoryPaintSlots();
+	if (
+		(SlotNums.size() >= static_cast<size_t>(GetNumSlots())) ||
+		(std::find(SlotNums.begin(), SlotNums.end(), a_SlotNum) != SlotNums.end())
+	)
+	{
+		return;
+	}
 	a_Player.AddInventoryPaintSlot(a_SlotNum);
 }
 
@@ -634,24 +653,48 @@ void cWindow::OnLeftPaintEnd(cPlayer & a_Player)
 	// Process the entire action stored in the internal structures for inventory painting
 	// distribute as many items as possible
 
-	const cSlotNums & SlotNums = a_Player.GetInventoryPaintSlots();
-	cItem ToDistribute(a_Player.GetDraggingItem());
-	char ToEachSlot = ToDistribute.m_ItemCount / static_cast<char>(SlotNums.size());
+	const cSlotNums SlotNums = a_Player.GetInventoryPaintSlots();
+	a_Player.ClearInventoryPaintSlots();
+	if (SlotNums.empty())
+	{
+		return;
+	}
 
-	char NumDistributed = DistributeItemToSlots(a_Player, ToDistribute, ToEachSlot, SlotNums);
+	cItem ToDistribute(a_Player.GetDraggingItem());
+	if (ToDistribute.IsEmpty() || (static_cast<size_t>(ToDistribute.m_ItemCount) < SlotNums.size()))
+	{
+		if (auto * Client = a_Player.GetClientHandle(); Client != nullptr)
+		{
+			SendWholeWindow(*Client);
+		}
+		return;
+	}
+
+	const int ToEachSlot = static_cast<int>(ToDistribute.m_ItemCount) / static_cast<int>(SlotNums.size());
+	const int NumDistributed = DistributeItemToSlots(a_Player, ToDistribute, ToEachSlot, SlotNums);
 
 	// Remove the items distributed from the dragging item:
-	a_Player.GetDraggingItem().m_ItemCount -= NumDistributed;
-	if (a_Player.GetDraggingItem().m_ItemCount == 0)
+	const int Remaining = static_cast<int>(a_Player.GetDraggingItem().m_ItemCount) - NumDistributed;
+	if (Remaining <= 0)
 	{
 		a_Player.GetDraggingItem().Empty();
 	}
+	else
+	{
+		a_Player.GetDraggingItem().m_ItemCount = static_cast<char>(Remaining);
+	}
 
-	SendWholeWindow(*a_Player.GetClientHandle());
+	if (auto * Client = a_Player.GetClientHandle(); Client != nullptr)
+	{
+		SendWholeWindow(*Client);
 
-	// To fix #2345 (custom recipes don't work when inventory-painting), we send the result slot explicitly once again
-	// This is a fix for what seems like a client-side bug
-	a_Player.GetClientHandle()->SendInventorySlot(m_WindowID, 0, *GetSlot(a_Player, 0));
+		// To fix #2345 (custom recipes don't work when inventory-painting), we send the result slot explicitly once again
+		// This is a fix for what seems like a client-side bug
+		if (const cItem * Slot0 = GetSlot(a_Player, 0); Slot0 != nullptr)
+		{
+			Client->SendInventorySlot(m_WindowID, 0, *Slot0);
+		}
+	}
 }
 
 
@@ -663,23 +706,38 @@ void cWindow::OnRightPaintEnd(cPlayer & a_Player)
 	// Process the entire action stored in the internal structures for inventory painting
 	// distribute one item into each slot
 
-	const cSlotNums & SlotNums = a_Player.GetInventoryPaintSlots();
-	cItem ToDistribute(a_Player.GetDraggingItem());
+	const cSlotNums SlotNums = a_Player.GetInventoryPaintSlots();
+	a_Player.ClearInventoryPaintSlots();
+	if (SlotNums.empty())
+	{
+		return;
+	}
 
-	char NumDistributed = DistributeItemToSlots(a_Player, ToDistribute, 1, SlotNums);
+	cItem ToDistribute(a_Player.GetDraggingItem());
+	const int NumDistributed = DistributeItemToSlots(a_Player, ToDistribute, 1, SlotNums);
 
 	// Remove the items distributed from the dragging item:
-	a_Player.GetDraggingItem().m_ItemCount -= NumDistributed;
-	if (a_Player.GetDraggingItem().m_ItemCount == 0)
+	const int Remaining = static_cast<int>(a_Player.GetDraggingItem().m_ItemCount) - NumDistributed;
+	if (Remaining <= 0)
 	{
 		a_Player.GetDraggingItem().Empty();
 	}
+	else
+	{
+		a_Player.GetDraggingItem().m_ItemCount = static_cast<char>(Remaining);
+	}
 
-	SendWholeWindow(*a_Player.GetClientHandle());
+	if (auto * Client = a_Player.GetClientHandle(); Client != nullptr)
+	{
+		SendWholeWindow(*Client);
 
-	// To fix #2345 (custom recipes don't work when inventory-painting), we send the result slot explicitly once again
-	// This is a fix for what seems like a client-side bug
-	a_Player.GetClientHandle()->SendInventorySlot(m_WindowID, 0, *GetSlot(a_Player, 0));
+		// To fix #2345 (custom recipes don't work when inventory-painting), we send the result slot explicitly once again
+		// This is a fix for what seems like a client-side bug
+		if (const cItem * Slot0 = GetSlot(a_Player, 0); Slot0 != nullptr)
+		{
+			Client->SendInventorySlot(m_WindowID, 0, *Slot0);
+		}
+	}
 }
 
 
@@ -688,30 +746,43 @@ void cWindow::OnRightPaintEnd(cPlayer & a_Player)
 
 void cWindow::OnMiddlePaintEnd(cPlayer & a_Player)
 {
-	if (!a_Player.IsGameModeCreative())
+	const cSlotNums SlotNums = a_Player.GetInventoryPaintSlots();
+	a_Player.ClearInventoryPaintSlots();
+	if (!a_Player.IsGameModeCreative() || SlotNums.empty())
 	{
-		// Midle click paint is only valid for creative mode
+		// Middle click paint is only valid for creative mode
 		return;
 	}
 
 	// Fill available slots with full stacks of the dragging item
 	const auto & DraggingItem = a_Player.GetDraggingItem();
-	auto StackSize = DraggingItem.GetMaxStackSize();
-	if (0 < DistributeItemToSlots(a_Player, DraggingItem, StackSize, a_Player.GetInventoryPaintSlots(), false))
+	if (DraggingItem.IsEmpty())
 	{
-		// If any items were distibuted, set dragging item empty
+		return;
+	}
+	const int StackSize = DraggingItem.GetMaxStackSize();
+	if (0 < DistributeItemToSlots(a_Player, DraggingItem, StackSize, SlotNums, false))
+	{
+		// If any items were distributed, set dragging item empty
 		a_Player.GetDraggingItem().Empty();
 	}
 
-	SendWholeWindow(*a_Player.GetClientHandle());
+	if (auto * Client = a_Player.GetClientHandle(); Client != nullptr)
+	{
+		SendWholeWindow(*Client);
+	}
 }
 
 
 
 
 
-char cWindow::DistributeItemToSlots(cPlayer & a_Player, const cItem & a_Item, char a_NumToEachSlot, const cSlotNums & a_SlotNums, bool a_LimitItems)
+int cWindow::DistributeItemToSlots(cPlayer & a_Player, const cItem & a_Item, int a_NumToEachSlot, const cSlotNums & a_SlotNums, bool a_LimitItems)
 {
+	if ((a_NumToEachSlot <= 0) || a_Item.IsEmpty())
+	{
+		return 0;
+	}
 	if (a_LimitItems && (static_cast<size_t>(a_Item.m_ItemCount) < a_SlotNums.size()))
 	{
 		LOGWARNING("%s: Distributing less items (%d) than slots (%zu)", __FUNCTION__, static_cast<int>(a_Item.m_ItemCount), a_SlotNums.size());
@@ -720,7 +791,7 @@ char cWindow::DistributeItemToSlots(cPlayer & a_Player, const cItem & a_Item, ch
 	}
 
 	// Distribute to individual slots, keep track of how many items were actually distributed (full stacks etc.)
-	char NumDistributed = 0;
+	int NumDistributed = 0;
 	for (cSlotNums::const_iterator itr = a_SlotNums.begin(), end = a_SlotNums.end(); itr != end; ++itr)
 	{
 		int LocalSlotNum = 0;
@@ -731,24 +802,54 @@ char cWindow::DistributeItemToSlots(cPlayer & a_Player, const cItem & a_Item, ch
 			continue;
 		}
 
-		// Modify the item at the slot
-		cItem AtSlot(*Area->GetSlot(LocalSlotNum, a_Player));
-		char MaxStack = AtSlot.GetMaxStackSize();
+		if (!Area->CanAcceptPlayerPlacement(LocalSlotNum))
+		{
+			continue;
+		}
+		const cItem * SlotPtr = Area->GetSlot(LocalSlotNum, a_Player);
+		if (SlotPtr == nullptr)
+		{
+			continue;
+		}
+
+		// Modify the item at the slot and read back actual count stored so read-only / restricted
+		// slot areas (e.g. crafting output, armor slots) never silently destroy survival items:
+		cItem AtSlot(*SlotPtr);
+		const int BeforeCount = AtSlot.IsEmpty() ? 0 : static_cast<int>(AtSlot.m_ItemCount);
+		const int MaxStack = AtSlot.GetMaxStackSize();
 		if (AtSlot.IsEmpty())
 		{
 			// Empty, just move all of it there:
 			cItem ToStore(a_Item);
-			ToStore.m_ItemCount = std::min<char>(a_NumToEachSlot, MaxStack);
+			const int ToPlace = std::min(a_NumToEachSlot, static_cast<int>(a_Item.GetMaxStackSize()));
+			if (ToPlace <= 0)
+			{
+				continue;
+			}
+			ToStore.m_ItemCount = static_cast<char>(ToPlace);
 			Area->SetSlot(LocalSlotNum, a_Player, ToStore);
-			NumDistributed += ToStore.m_ItemCount;
 		}
 		else if (AtSlot.IsEqual(a_Item))
 		{
 			// Occupied, add and cap at MaxStack:
-			char CanStore = std::min<char>(a_NumToEachSlot, MaxStack - AtSlot.m_ItemCount);
-			AtSlot.m_ItemCount += CanStore;
+			const int CanStore = std::min(a_NumToEachSlot, MaxStack - static_cast<int>(AtSlot.m_ItemCount));
+			if (CanStore <= 0)
+			{
+				continue;
+			}
+			AtSlot.m_ItemCount = static_cast<char>(static_cast<int>(AtSlot.m_ItemCount) + CanStore);
 			Area->SetSlot(LocalSlotNum, a_Player, AtSlot);
-			NumDistributed += CanStore;
+		}
+		else
+		{
+			continue;
+		}
+
+		const cItem * AfterPtr = Area->GetSlot(LocalSlotNum, a_Player);
+		const int AfterCount = ((AfterPtr != nullptr) && !AfterPtr->IsEmpty()) ? static_cast<int>(AfterPtr->m_ItemCount) : 0;
+		if (AfterCount > BeforeCount)
+		{
+			NumDistributed += (AfterCount - BeforeCount);
 		}
 	}  // for itr - SlotNums[]
 	return NumDistributed;
