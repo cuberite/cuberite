@@ -97,8 +97,8 @@ static int readCuboidOverloadParams(cLuaState & a_LuaState, int a_StartParam, cC
 	else if (a_LuaState.IsParamUserType(a_StartParam, "cCuboid"))
 	{
 		// Assume the cCuboid version:
-		cCuboid * c;
-		if (!a_LuaState.GetStackValues(a_StartParam, c))
+		cCuboid * c = nullptr;
+		if (!a_LuaState.GetStackValues(a_StartParam, c) || (c == nullptr))
 		{
 			return a_LuaState.ApiParamError("Cannot read the bounds parameter, expected a cCuboid instance");
 		}
@@ -631,8 +631,8 @@ static int tolua_cBlockArea_RelLine(lua_State * a_LuaState)
 	Vector3i p2;
 	idx = readVector3iOverloadParams(L, idx, p2, "end coords");
 	int dataTypes = cBlockArea::baTypes | cBlockArea::baMetas | cBlockArea::baBlockEntities;
-	BLOCKTYPE blockType;
-	NIBBLETYPE blockMeta, blockLight, blockSkyLight;
+	BLOCKTYPE blockType = 0;
+	NIBBLETYPE blockMeta = 0, blockLight = 0, blockSkyLight = 0;
 	L.GetStackValues(idx, dataTypes, blockType, blockMeta, blockLight, blockSkyLight);
 	if (!cBlockArea::IsValidDataTypeCombination(dataTypes))
 	{
@@ -960,7 +960,7 @@ static int SetBlock(lua_State * a_LuaState)
 			coords, self->GetOrigin(), self->GetOrigin() + self->GetSize() - Vector3i{1, 1, 1}
 		));
 	}
-	DataType data;
+	DataType data = 0;
 	L.GetStackValues(idx, data);
 
 	// Set the block info:
@@ -1014,7 +1014,7 @@ static int SetRelBlock(lua_State * a_LuaState)
 			coords, (self->GetSize() - Vector3i(1, 1, 1))
 		));
 	}
-	DataType data;
+	DataType data = 0;
 	L.GetStackValues(idx, data);
 
 	// Set the block info:
