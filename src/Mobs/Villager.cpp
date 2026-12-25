@@ -3,7 +3,6 @@
 
 #include "Villager.h"
 #include "../World.h"
-#include "../BlockArea.h"
 #include "../Blocks/BlockHandler.h"
 #include "../BlockInServerPluginInterface.h"
 
@@ -164,17 +163,11 @@ void cVillager::TickFarmer()
 
 void cVillager::ScanAreaForWork()
 {
-
 	auto Pos = GetPosition().Floor();
 	auto MinPos = Pos - FARMER_SCAN_CROPS_DIST;
 	auto MaxPos = Pos + FARMER_SCAN_CROPS_DIST;
-
-	// Read area to be checked for crops.
-	cBlockArea Surrounding;
-	Surrounding.Read(
-		*m_World,
-		MinPos, MaxPos
-	);
+	MinPos.y = std::max(MinPos.y, 0);
+	MaxPos.y = std::min(MaxPos.y, cChunkDef::Height - 1);
 
 	for (int I = 0; I < FARMER_RANDOM_TICK_SPEED; I++)
 	{

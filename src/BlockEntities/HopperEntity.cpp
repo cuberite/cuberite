@@ -46,6 +46,20 @@ void cHopperEntity::SetLocked(bool a_Value)
 
 
 
+void cHopperEntity::OnRemoveFromWorld(void)
+{
+	const auto Window = GetWindow();
+	if (Window != nullptr)
+	{
+		// Tell window its owner is destroyed:
+		Window->OwnerDestroyed();
+	}
+}
+
+
+
+
+
 std::pair<bool, Vector3i> cHopperEntity::GetOutputBlockPos(NIBBLETYPE a_BlockMeta)
 {
 	auto pos = GetPos();
@@ -150,7 +164,7 @@ void cHopperEntity::OpenNewWindow(void)
 
 bool cHopperEntity::MoveItemsIn(cChunk & a_Chunk, const cTickTimeLong a_CurrentTick)
 {
-	if (m_Pos.y >= cChunkDef::Height)
+	if (m_Pos.y >= (cChunkDef::Height - 1))
 	{
 		// This hopper is at the top of the world, no more blocks above
 		return false;

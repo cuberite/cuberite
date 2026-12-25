@@ -133,7 +133,10 @@ public:
 
 	/** Spawns the entity in the world; returns true if spawned, false if not (plugin disallowed).
 	Adds the entity to the world. */
-	bool Initialize(OwnedEntity a_Self, cWorld & a_EntityWorld);
+	/** Initializes the entity and adds it to the world.
+	Takes ownership via rvalue reference so if initialization is rejected by a plugin hook
+	(returns false), the caller retains ownership of a_Self for cleanup. */
+	bool Initialize(OwnedEntity && a_Self, cWorld & a_EntityWorld);
 
 	/** Called when a player begins spectating this entity. */
 	void OnAcquireSpectator(cPlayer & a_Player);
@@ -189,15 +192,15 @@ public:
 
 	cWorld * GetWorld(void) const { return m_World; }
 
-	double           GetHeadYaw   (void) const { return m_HeadYaw; }  // In degrees
+	double           GetHeadYaw   (void) const { return m_HeadYaw.load(std::memory_order_relaxed); }  // In degrees
 	float            GetHeight    (void) const { return m_Height;  }
 	double           GetMass      (void) const { return m_Mass;    }
 	double           GetPosX      (void) const { return m_Position.x; }
 	double           GetPosY      (void) const { return m_Position.y; }
 	double           GetPosZ      (void) const { return m_Position.z; }
-	double           GetYaw       (void) const { return m_Rot.x;   }  // In degrees, [-180, +180)
-	double           GetPitch     (void) const { return m_Rot.y;   }  // In degrees, [-180, +180), but normal client clips to [-90, +90]
-	double           GetRoll      (void) const { return m_Rot.z;   }  // In degrees, unused in current client
+	double           GetYaw       (void) const { return m_RotX.load(std::memory_order_relaxed); }  // In degrees, [-180, +180)
+	double           GetPitch     (void) const { return m_RotY.load(std::memory_order_relaxed); }  // In degrees, [-180, +180), but normal client clips to [-90, +90]
+	double           GetRoll      (void) const { return m_RotZ.load(std::memory_order_relaxed); }  // In degrees, unused in current client
 	Vector3d         GetLookVector(void) const;
 	double           GetSpeedX    (void) const { return m_Speed.x; }
 	double           GetSpeedY    (void) const { return m_Speed.y; }
@@ -697,14 +700,19 @@ private:
 	/** Whether the entity is ticking or not. If not, it is scheduled for removal or world-teleportation. */
 	bool m_IsTicking;
 
+	/** True once Destroy() has queued removal from the world, preventing duplicate RemoveEntity tasks. */
+	bool m_IsDestroyed;
+
 	/** The chunk which is responsible for ticking this entity. */
 	cChunk * m_ParentChunk;
 
-	/** Measured in degrees, [-180, +180) */
-	double   m_HeadYaw;
+	/** Measured in degrees, [-180, +180). Atomic because ChunkSender reads orientation concurrently with world ticks. */
+	std::atomic<double> m_HeadYaw;
 
-	/** Measured in degrees, [-180, +180) */
-	Vector3d m_Rot;
+	/** Measured in degrees, [-180, +180). Atomic because ChunkSender reads orientation concurrently with world ticks. */
+	std::atomic<double> m_RotX;
+	std::atomic<double> m_RotY;
+	std::atomic<double> m_RotZ;
 
 	/** Position of the entity's XZ center and Y bottom */
 	Vector3d m_Position;

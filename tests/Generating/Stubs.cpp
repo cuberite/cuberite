@@ -430,7 +430,7 @@ cEntity::cEntity(enum cEntity::eEntityType a_EntityType, class Vector3<double> a
 
 
 
-bool cEntity::Initialize(class std::unique_ptr<class cEntity,struct std::default_delete<class cEntity> > a_Entity,class cWorld & a_World)
+bool cEntity::Initialize(class std::unique_ptr<class cEntity,struct std::default_delete<class cEntity> > && a_Entity,class cWorld & a_World)
 {
 	return true;
 }

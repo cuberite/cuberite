@@ -460,6 +460,10 @@ void cPath::ProcessCell(cPathCell * a_Cell, cPathCell * a_Caller, int a_GDelta)
 	}
 
 	// Case 3: Cell is in the open list, check if G and H need an update.
+	if (a_Caller == nullptr)
+	{
+		return;
+	}
 	int NewG = a_Caller->m_G + a_GDelta;
 	if (NewG < a_Cell->m_G)
 	{

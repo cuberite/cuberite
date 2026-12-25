@@ -43,7 +43,7 @@ void cSpider::EventSeePlayer(cPlayer * a_Player, cChunk & a_Chunk)
 	}
 
 	PREPARE_REL_AND_CHUNK(GetPosition(), a_Chunk);
-	if (!RelSuccess)
+	if (!RelSuccess || !cChunkDef::IsValidHeight(Rel))
 	{
 		return;
 	}
