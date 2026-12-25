@@ -6,6 +6,7 @@
 #include "Globals.h"
 #include "TransferEncodingParser.h"
 #include "EnvelopeParser.h"
+#include "../FormalKernels.h"
 
 
 
@@ -22,12 +23,14 @@ class cChunkedTEParser:
 
 public:
 
-	cChunkedTEParser(Super::cCallbacks & a_Callbacks):
+	cChunkedTEParser(Super::cCallbacks & a_Callbacks, bool a_AllowObsFold = false):
 		Super(a_Callbacks),
 		m_State(psChunkLength),
 		m_ChunkDataLengthLeft(0),
+		m_HasChunkLengthDigits(false),
 		m_TrailerParser(*this)
 	{
+		m_TrailerParser.SetAllowObsFold(a_AllowObsFold);
 	}
 
 
@@ -50,6 +53,9 @@ protected:
 	/** Number of bytes that still belong to the chunk currently being parsed.
 	When in psChunkLength, the value is the currently parsed length digits. */
 	size_t m_ChunkDataLengthLeft;
+
+	/** True once at least one hex digit has been parsed for the current chunk length (RFC 9112 requires at least one hex digit). */
+	bool m_HasChunkLengthDigits;
 
 	/** The parser used for the last (empty) chunk's trailer data */
 	cEnvelopeParser m_TrailerParser;
@@ -85,7 +91,14 @@ protected:
 				case '8':
 				case '9':
 				{
-					m_ChunkDataLengthLeft = m_ChunkDataLengthLeft * 16 + static_cast<decltype(m_ChunkDataLengthLeft)>(a_Data[i] - '0');
+					const auto Digit = static_cast<decltype(m_ChunkDataLengthLeft)>(a_Data[i] - '0');
+					if (m_ChunkDataLengthLeft > (std::numeric_limits<decltype(m_ChunkDataLengthLeft)>::max() - Digit) / 16)
+					{
+						Error("Chunk length overflow");
+						return AString::npos;
+					}
+					m_ChunkDataLengthLeft = m_ChunkDataLengthLeft * 16 + Digit;
+					m_HasChunkLengthDigits = true;
 					break;
 				}
 				case 'a':
@@ -95,7 +108,14 @@ protected:
 				case 'e':
 				case 'f':
 				{
-					m_ChunkDataLengthLeft = m_ChunkDataLengthLeft * 16 + static_cast<decltype(m_ChunkDataLengthLeft)>(a_Data[i] - 'a' + 10);
+					const auto Digit = static_cast<decltype(m_ChunkDataLengthLeft)>(a_Data[i] - 'a' + 10);
+					if (m_ChunkDataLengthLeft > (std::numeric_limits<decltype(m_ChunkDataLengthLeft)>::max() - Digit) / 16)
+					{
+						Error("Chunk length overflow");
+						return AString::npos;
+					}
+					m_ChunkDataLengthLeft = m_ChunkDataLengthLeft * 16 + Digit;
+					m_HasChunkLengthDigits = true;
 					break;
 				}
 				case 'A':
@@ -105,16 +125,33 @@ protected:
 				case 'E':
 				case 'F':
 				{
-					m_ChunkDataLengthLeft = m_ChunkDataLengthLeft * 16 + static_cast<decltype(m_ChunkDataLengthLeft)>(a_Data[i] - 'A' + 10);
+					const auto Digit = static_cast<decltype(m_ChunkDataLengthLeft)>(a_Data[i] - 'A' + 10);
+					if (m_ChunkDataLengthLeft > (std::numeric_limits<decltype(m_ChunkDataLengthLeft)>::max() - Digit) / 16)
+					{
+						Error("Chunk length overflow");
+						return AString::npos;
+					}
+					m_ChunkDataLengthLeft = m_ChunkDataLengthLeft * 16 + Digit;
+					m_HasChunkLengthDigits = true;
 					break;
 				}
 				case '\r':
 				{
+					if (!m_HasChunkLengthDigits)
+					{
+						Error("Empty chunk length line");
+						return AString::npos;
+					}
 					m_State = psChunkLengthLF;
 					return i + 1;
 				}
 				case ';':
 				{
+					if (!m_HasChunkLengthDigits)
+					{
+						Error("Chunk extension without chunk length");
+						return AString::npos;
+					}
 					m_State = psChunkLengthTrailer;
 					return i + 1;
 				}
@@ -134,27 +171,22 @@ protected:
 	Returns the number of bytes consumed from the input, or AString::npos on error (calls the Error handler). */
 	size_t ParseChunkLengthTrailer(const char * a_Data, size_t a_Size)
 	{
-		// Expected input: <trailer><CR><LF>
+		// Expected input: <trailer><CR><LF> (RFC 9112 section 7.1.1 chunk-ext)
 		// The LF itself is not parsed, it is instead postponed into psChunkLengthLF
 		for (size_t i = 0; i < a_Size; i++)
 		{
-			switch (a_Data[i])
+			const auto Ch = static_cast<unsigned char>(a_Data[i]);
+			if (Ch == '\r')
 			{
-				case '\r':
-				{
-					m_State = psChunkLengthLF;
-					return i;
-				}
-				default:
-				{
-					if (a_Data[i] < 32)
-					{
-						// Only printable characters are allowed in the trailer
-						Error(fmt::format(FMT_STRING("Invalid character in chunk length line: 0x{:02x}"), a_Data[i]));
-						return AString::npos;
-					}
-				}
-			}  // switch (a_Data[i])
+				m_State = psChunkLengthLF;
+				return i + 1;
+			}
+			// Allow RFC 9112 chunk-ext characters: tchar, '=', ';', BWS (' ', '\t'), and quoted-string delimiters
+			if (!FormalKernels::IsHttpChunkExtChar(Ch))
+			{
+				Error(fmt::format(FMT_STRING("Invalid character in chunk extension: 0x{:02x}"), Ch));
+				return AString::npos;
+			}
 		}  // for i - a_Data[]
 		return a_Size;
 	}
@@ -195,11 +227,11 @@ protected:
 		ASSERT(m_ChunkDataLengthLeft > 0);
 		auto bytes = std::min(a_Size, m_ChunkDataLengthLeft);
 		m_ChunkDataLengthLeft -= bytes;
-		m_Callbacks.OnBodyData(a_Data, bytes);
 		if (m_ChunkDataLengthLeft == 0)
 		{
 			m_State = psChunkDataCR;
 		}
+		m_Callbacks.OnBodyData(a_Data, bytes);
 		return bytes;
 	}
 
@@ -239,6 +271,7 @@ protected:
 		if (a_Data[0] == '\n')
 		{
 			m_State = psChunkLength;
+			m_HasChunkLengthDigits = false;
 			return 1;
 		}
 		Error(fmt::format(FMT_STRING("Invalid character past chunk data's CR: 0x{:02x}"), a_Data[0]));
@@ -254,12 +287,14 @@ protected:
 		auto res = m_TrailerParser.Parse(a_Data, a_Size);
 		if (res == AString::npos)
 		{
+			m_State = psFinished;
 			Error("Error while parsing the trailer");
+			return AString::npos;
 		}
 		if ((res < a_Size) || !m_TrailerParser.IsInHeaders())
 		{
-			m_Callbacks.OnBodyFinished();
 			m_State = psFinished;
+			m_Callbacks.OnBodyFinished();
 		}
 		return res;
 	}
@@ -270,6 +305,7 @@ protected:
 	{
 		while ((a_Size > 0) && (m_State != psFinished))
 		{
+			const auto PrevState = m_State;
 			size_t consumed = 0;
 			switch (m_State)
 			{
@@ -282,7 +318,7 @@ protected:
 				case psTrailer:            consumed = ParseTrailer           (a_Data, a_Size); break;
 				case psFinished:           consumed = 0;                                       break;  // Not supposed to happen, but Clang complains without it
 			}
-			if (consumed == AString::npos)
+			if ((consumed == AString::npos) || ((consumed == 0) && (m_State == PrevState)))
 			{
 				return AString::npos;
 			}
@@ -294,11 +330,12 @@ protected:
 
 	virtual void Finish() override
 	{
-		if (m_State != psFinished)
-		{
-			Error(fmt::format(FMT_STRING("ChunkedTransferEncoding: Finish signal received before the data stream ended (state: {})"), m_State));
-		}
+		const auto OldState = m_State;
 		m_State = psFinished;
+		if (OldState != psFinished)
+		{
+			Error(fmt::format(FMT_STRING("ChunkedTransferEncoding: Finish signal received before the data stream ended (state: {})"), OldState));
+		}
 	}
 
 
@@ -338,12 +375,13 @@ protected:
 	virtual size_t Parse(const char * a_Data, size_t a_Size) override
 	{
 		auto size = std::min(a_Size, m_BytesLeft);
+		m_BytesLeft -= size;
+		const bool Finished = (m_BytesLeft == 0);
 		if (size > 0)
 		{
 			m_Callbacks.OnBodyData(a_Data, size);
 		}
-		m_BytesLeft -= size;
-		if (m_BytesLeft == 0)
+		if (Finished)
 		{
 			m_Callbacks.OnBodyFinished();
 		}
@@ -373,12 +411,13 @@ protected:
 cTransferEncodingParserPtr cTransferEncodingParser::Create(
 	cCallbacks & a_Callbacks,
 	const AString & a_TransferEncoding,
-	size_t a_ContentLength
+	size_t a_ContentLength,
+	bool a_AllowObsFold
 )
 {
 	if (a_TransferEncoding == "chunked")
 	{
-		return std::make_shared<cChunkedTEParser>(a_Callbacks);
+		return std::make_shared<cChunkedTEParser>(a_Callbacks, a_AllowObsFold);
 	}
 	if (a_TransferEncoding == "identity")
 	{

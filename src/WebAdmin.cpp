@@ -18,6 +18,24 @@
 static const char DEFAULT_WEBADMIN_PORTS[] = "8080";
 
 
+namespace
+{
+	/** Constant-time string equality check to prevent password timing side-channels. */
+	bool ConstantTimeEquals(const AString & a_Lhs, const AString & a_Rhs)
+	{
+		const size_t MaxLen = std::max(a_Lhs.size(), a_Rhs.size());
+		volatile unsigned char Diff = (a_Lhs.size() == a_Rhs.size()) ? 0 : 1;
+		for (size_t i = 0; i < MaxLen; ++i)
+		{
+			const unsigned char A = (i < a_Lhs.size()) ? static_cast<unsigned char>(a_Lhs[i]) : 0;
+			const unsigned char B = (i < a_Rhs.size()) ? static_cast<unsigned char>(a_Rhs[i]) : 0;
+			Diff = static_cast<unsigned char>(Diff | (A ^ B));
+		}
+		return (Diff == 0);
+	}
+}
+
+
 
 
 
@@ -80,10 +98,13 @@ cWebAdmin::~cWebAdmin()
 
 bool cWebAdmin::Init(void)
 {
-	if (!LoadIniFile())
 	{
-		// WebAdmin is disabled, bail out faking a success
-		return true;
+		cCSLock Lock(m_CS);
+		if (!LoadIniFile())
+		{
+			// WebAdmin is disabled, bail out faking a success
+			return true;
+		}
 	}
 
 	LOGD("Initialising WebAdmin...");
@@ -92,14 +113,20 @@ bool cWebAdmin::Init(void)
 
 	// Read the ports to be used:
 	// Note that historically the ports were stored in the "Port" and "PortsIPv6" values
-	m_Ports = ReadUpgradeIniPorts(m_IniFile, "WebAdmin", "Ports", "Port", "PortsIPv6", DEFAULT_WEBADMIN_PORTS);
+	{
+		cCSLock Lock(m_CS);
+		m_Ports = ReadUpgradeIniPorts(m_IniFile, "WebAdmin", "Ports", "Port", "PortsIPv6", DEFAULT_WEBADMIN_PORTS);
+	}
 
 	if (!m_HTTPServer.Initialize())
 	{
 		return false;
 	}
 	m_IsInitialized = true;
-	m_IniFile.WriteFile("webadmin.ini");
+	{
+		cCSLock Lock(m_CS);
+		m_IniFile.WriteFile("webadmin.ini");
+	}
 	return true;
 }
 
@@ -166,13 +193,19 @@ bool cWebAdmin::LoadLoginPage(void)
 
 void cWebAdmin::RemoveAllPluginWebTabs(const AString & a_PluginName)
 {
-	cCSLock lock(m_CS);
-	m_WebTabs.erase(std::remove_if(m_WebTabs.begin(), m_WebTabs.end(), [=](const cWebTabPtr & a_CBWebTab)
-		{
-			return (a_CBWebTab->m_PluginName == a_PluginName);
-		}),
-		m_WebTabs.end()
-	);
+	// Destroy removed tabs outside m_CS so ~cWebTabCallback -> ~cTrackedRef does not
+	// acquire LuaState::m_CS while holding WebAdmin::m_CS (prevents AB-BA deadlock):
+	cWebTabPtrs RemovedTabs;
+	{
+		cCSLock lock(m_CS);
+		auto NewEnd = std::stable_partition(m_WebTabs.begin(), m_WebTabs.end(), [&](const cWebTabPtr & a_CBWebTab)
+			{
+				return (a_CBWebTab->m_PluginName != a_PluginName);
+			}
+		);
+		RemovedTabs.insert(RemovedTabs.end(), std::make_move_iterator(NewEnd), std::make_move_iterator(m_WebTabs.end()));
+		m_WebTabs.erase(NewEnd, m_WebTabs.end());
+	}
 }
 
 
@@ -181,34 +214,40 @@ void cWebAdmin::RemoveAllPluginWebTabs(const AString & a_PluginName)
 
 void cWebAdmin::Reload(void)
 {
-	cCSLock lock(m_CS);
-	if (!LoadIniFile())
 	{
-		// We are asked to disable the webadmin, cannot do that, so warn the admin:
-		LOGWARNING(
-			"WebAdmin was previously enabled and now the settings say to disable it."
-			" This will not take effect until you restart the server."
-		);
-	}
-	else if (!HasUsers())
-	{
-		LOGWARNING(
-			"The webadmin is enabled but has no users configured."
-			" To add new users, edit webadmin.ini"
-		);
+		cCSLock lock(m_CS);
+		if (!LoadIniFile())
+		{
+			// We are asked to disable the webadmin, cannot do that, so warn the admin:
+			LOGWARNING(
+				"WebAdmin was previously enabled and now the settings say to disable it."
+				" This will not take effect until you restart the server."
+			);
+		}
+		else if (!HasUsers())
+		{
+			LOGWARNING(
+				"The webadmin is enabled but has no users configured."
+				" To add new users, edit webadmin.ini"
+			);
+		}
 	}
 
-	// Initialize the WebAdmin template script and reload the file:
-	if (m_TemplateScript.IsValid())
+	// Initialize the WebAdmin template script and reload the file under m_TemplateScript's own lock
+	// (never holding m_CS across Lua state operations to prevent AB-BA deadlocks):
 	{
-		m_TemplateScript.Close();
-	}
-	m_TemplateScript.Create();
-	m_TemplateScript.RegisterAPILibs();
-	if (!m_TemplateScript.LoadFile("webadmin/template.lua"))
-	{
-		LOGWARN("Could not load WebAdmin template \"%s\". WebAdmin will not work properly!", "webadmin/template.lua");
-		m_TemplateScript.Close();
+		cLuaState::cLock LockTemplate(m_TemplateScript);
+		if (m_TemplateScript.IsValid())
+		{
+			m_TemplateScript.Close();
+		}
+		m_TemplateScript.Create();
+		m_TemplateScript.RegisterAPILibs();
+		if (!m_TemplateScript.LoadFile("webadmin/template.lua"))
+		{
+			LOGWARN("Could not load WebAdmin template \"%s\". WebAdmin will not work properly!", "webadmin/template.lua");
+			m_TemplateScript.Close();
+		}
 	}
 
 	// Load the login template, provide a fallback default if not found:
@@ -217,6 +256,7 @@ void cWebAdmin::Reload(void)
 		LOGWARN("Could not load WebAdmin login page \"%s\", using fallback template.", "webadmin/login_template.html");
 
 		// Set the fallback:
+		cCSLock lock(m_CS);
 		m_LoginPage = \
 		"<h1>Cuberite WebAdmin</h1>" \
 		"<center>" \
@@ -280,21 +320,22 @@ void cWebAdmin::HandleWebadminRequest(cHTTPServerConnection & a_Connection, cHTT
 		return;
 	}
 
-	// Check auth:
+	// Check auth under m_CS, then release before network IO (SendNeedAuth):
+	AString UserPassword;
 	{
 		cCSLock Lock(m_CS);
-		AString UserPassword = m_IniFile.GetValue("User:" + a_Request.GetAuthUsername(), "Password", "");
-		if ((UserPassword == "") || (a_Request.GetAuthPassword() != UserPassword))
-		{
-			a_Connection.SendNeedAuth("Cuberite WebAdmin - bad username or password");
-			return;
-		}
+		UserPassword = m_IniFile.GetValue("User:" + a_Request.GetAuthUsername(), "Password", "");
+	}
+	if (UserPassword.empty() || !ConstantTimeEquals(a_Request.GetAuthPassword(), UserPassword))
+	{
+		a_Connection.SendNeedAuth("Cuberite WebAdmin - bad username or password");
+		return;
 	}
 
 	// Check if the contents should be wrapped in the template:
 	auto BareURL = a_Request.GetURLPath();
 	ASSERT(BareURL.length() > 0);
-	bool ShouldWrapInTemplate = (!BareURL.empty() && (BareURL[1] != '~'));
+	bool ShouldWrapInTemplate = ((BareURL.length() >= 2) && (BareURL[1] != '~'));
 
 	// Retrieve the request data:
 	auto Data = std::static_pointer_cast<cWebadminRequestData>(a_Request.GetUserData());
@@ -339,11 +380,18 @@ void cWebAdmin::HandleWebadminRequest(cHTTPServerConnection & a_Connection, cHTT
 	}
 
 	// Try to get the template from the Lua template script
+	// (do not hold m_CS across m_TemplateScript or network IO to avoid AB-BA deadlocks with plugin Lua states):
 	if (ShouldWrapInTemplate)
 	{
-		cCSLock LockSelf(m_CS);
-		cLuaState::cLock LockTemplate(m_TemplateScript);
-		if (m_TemplateScript.Call("ShowPage", this, &TemplateRequest, cLuaState::Return, Template))
+		bool HasTemplate = false;
+		{
+			cLuaState::cLock LockTemplate(m_TemplateScript);
+			if (m_TemplateScript.IsValid())
+			{
+				HasTemplate = m_TemplateScript.Call("ShowPage", this, &TemplateRequest, cLuaState::Return, Template);
+			}
+		}
+		if (HasTemplate)
 		{
 			cHTTPOutgoingResponse Resp;
 			Resp.SetContentType("text/html");
@@ -373,10 +421,16 @@ void cWebAdmin::HandleRootRequest(cHTTPServerConnection & a_Connection, cHTTPInc
 {
 	UNUSED(a_Request);
 
+	AString LoginPage;
+	{
+		cCSLock Lock(m_CS);
+		LoginPage = m_LoginPage;
+	}
+
 	cHTTPOutgoingResponse Resp;
 	Resp.SetContentType("text/html");
 	a_Connection.Send(Resp);
-	a_Connection.Send(m_LoginPage);
+	a_Connection.Send(LoginPage);
 	a_Connection.FinishResponse();
 }
 
@@ -386,16 +440,34 @@ void cWebAdmin::HandleRootRequest(cHTTPServerConnection & a_Connection, cHTTPInc
 
 void cWebAdmin::HandleFileRequest(cHTTPServerConnection & a_Connection, cHTTPIncomingRequest & a_Request)
 {
-	AString FileURL = a_Request.GetURL();
+	AString FileURL = a_Request.GetURLPath();
 	std::replace(FileURL.begin(), FileURL.end(), '\\', '/');
 
-	// Remove all leading backslashes:
+	// Remove all leading slashes:
 	if (!FileURL.empty() && (FileURL[0] == '/'))
 	{
 		size_t FirstCharToRead = FileURL.find_first_not_of('/');
 		if (FirstCharToRead != AString::npos)
 		{
 			FileURL = FileURL.substr(FirstCharToRead);
+		}
+		else
+		{
+			FileURL.clear();
+		}
+	}
+
+	// Reject empty paths, embedded NUL bytes, drive letters, or any ".." path segment:
+	bool IsSafePath = !FileURL.empty() && (FileURL.find('\0') == AString::npos) && (FileURL.find(':') == AString::npos);
+	if (IsSafePath)
+	{
+		for (const auto & Segment : StringSplit(FileURL, "/"))
+		{
+			if (Segment == "..")
+			{
+				IsSafePath = false;
+				break;
+			}
 		}
 	}
 
@@ -404,8 +476,7 @@ void cWebAdmin::HandleFileRequest(cHTTPServerConnection & a_Connection, cHTTPInc
 	AString ContentType = "text/html";
 	AString Path = "webadmin/files/" + FileURL;
 
-	// Return 404 if the file is not found, or the URL contains '../' (for security reasons)
-	if ((FileURL.find("../") == AString::npos) && cFile::IsFile(Path))
+	if (IsSafePath && cFile::IsFile(Path))
 	{
 		cFile File(Path, cFile::fmRead);
 		AString FileContent;
@@ -438,30 +509,27 @@ void cWebAdmin::HandleFileRequest(cHTTPServerConnection & a_Connection, cHTTPInc
 
 AString cWebAdmin::GetContentTypeFromFileExt(const AString & a_FileExtension)
 {
-	static bool IsInitialized = false;
-	static AStringMap ContentTypeMap;
-	if (!IsInitialized)
+	static const AStringMap ContentTypeMap =
 	{
-		// Initialize the ContentTypeMap:
-		ContentTypeMap["png"]   = "image/png";
-		ContentTypeMap["fif"]   = "image/fif";
-		ContentTypeMap["gif"]   = "image/gif";
-		ContentTypeMap["jpeg"]  = "image/jpeg";
-		ContentTypeMap["jpg"]   = "image/jpeg";
-		ContentTypeMap["jpe"]   = "image/jpeg";
-		ContentTypeMap["tiff"]  = "image/tiff";
-		ContentTypeMap["ico"]   = "image/ico";
-		ContentTypeMap["csv"]   = "text/csv";
-		ContentTypeMap["css"]   = "text/css";
-		ContentTypeMap["js"]    = "text/javascript";
-		ContentTypeMap["txt"]   = "text/plain";
-		ContentTypeMap["rtx"]   = "text/richtext";
-		ContentTypeMap["rtf"]   = "text/richtext";
-		ContentTypeMap["xml"]   = "text/xml";
-		ContentTypeMap["html"]  = "text/html";
-		ContentTypeMap["htm"]   = "text/html";
-		ContentTypeMap["xhtml"] = "application/xhtml+xml";  // Not recomended for IE6, but no-one uses that anymore
-	}
+		{ "png",   "image/png" },
+		{ "fif",   "image/fif" },
+		{ "gif",   "image/gif" },
+		{ "jpeg",  "image/jpeg" },
+		{ "jpg",   "image/jpeg" },
+		{ "jpe",   "image/jpeg" },
+		{ "tiff",  "image/tiff" },
+		{ "ico",   "image/ico" },
+		{ "csv",   "text/csv" },
+		{ "css",   "text/css" },
+		{ "js",    "text/javascript" },
+		{ "txt",   "text/plain" },
+		{ "rtx",   "text/richtext" },
+		{ "rtf",   "text/richtext" },
+		{ "xml",   "text/xml" },
+		{ "html",  "text/html" },
+		{ "htm",   "text/html" },
+		{ "xhtml", "application/xhtml+xml" },  // Not recommended for IE6, but no-one uses that anymore
+	};
 
 	auto itr = ContentTypeMap.find(StrToLower(a_FileExtension));
 	if (itr == ContentTypeMap.end())
@@ -552,15 +620,20 @@ void cWebAdmin::AddWebTab(
 
 bool cWebAdmin::DelWebTab(const AString & a_UrlPath)
 {
-	cCSLock lock(m_CS);
-	for (auto itr = m_WebTabs.begin(), end = m_WebTabs.end(); itr != end; ++itr)
+	// Destroy removed tab outside m_CS to prevent lock-order inversion with LuaState::m_CS:
+	cWebTabPtr RemovedTab;
 	{
-		if ((*itr)->m_UrlPath == a_UrlPath)
+		cCSLock lock(m_CS);
+		for (auto itr = m_WebTabs.begin(), end = m_WebTabs.end(); itr != end; ++itr)
 		{
-			m_WebTabs.erase(itr);
-			return true;
-		}
-	}  // for itr - m_WebTabs[]
+			if ((*itr)->m_UrlPath == a_UrlPath)
+			{
+				RemovedTab = std::move(*itr);
+				m_WebTabs.erase(itr);
+				return true;
+			}
+		}  // for itr - m_WebTabs[]
+	}
 
 	// Not found:
 	return false;

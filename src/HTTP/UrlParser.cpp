@@ -76,7 +76,11 @@ std::pair<bool, AString> cUrlParser::ParseAuthorityPart(
 		{
 			return std::make_pair(false, "Invalid IPv6-like address, missing closing bracket");
 		}
-		a_Host = srvrPart.substr(0, idxClosingBracket);
+		a_Host = srvrPart.substr(1, idxClosingBracket - 1);
+		if (a_Host.empty() || (a_Host.find('[') != AString::npos))
+		{
+			return std::make_pair(false, "Invalid IPv6-like address, unexpected bracket or empty host");
+		}
 		auto portPart = srvrPart.substr(idxClosingBracket + 1);
 		if (portPart.empty())
 		{
@@ -87,7 +91,7 @@ std::pair<bool, AString> cUrlParser::ParseAuthorityPart(
 		{
 			return std::make_pair(false, "Invalid port format after IPv6 address, mising colon");
 		}
-		if (!StringToInteger(portPart.substr(2), a_Port))
+		if (!StringToInteger(portPart.substr(1), a_Port))
 		{
 			return std::make_pair(false, "Failed to parse port number after IPv6 address");
 		}
@@ -97,6 +101,10 @@ std::pair<bool, AString> cUrlParser::ParseAuthorityPart(
 	// Not an [IPv6] address, split on the last colon:
 	auto idxLastColon = srvrPart.find_last_of(':');
 	a_Host = srvrPart.substr(0, idxLastColon);
+	if (a_Host.find_first_of("[]") != AString::npos)
+	{
+		return std::make_pair(false, "Invalid hostname, unexpected bracket");
+	}
 	if (idxLastColon == AString::npos)
 	{
 		// No port was specified, return success

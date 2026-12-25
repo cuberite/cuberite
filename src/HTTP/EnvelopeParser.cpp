@@ -5,6 +5,7 @@
 
 #include "Globals.h"
 #include "EnvelopeParser.h"
+#include "../FormalKernels.h"
 
 
 
@@ -12,13 +13,16 @@
 
 cEnvelopeParser::cEnvelopeParser(cCallbacks & a_Callbacks) :
 	m_Callbacks(a_Callbacks),
-	m_IsInHeaders(true)
+	m_IsInHeaders(true),
+	m_AllowObsFold(true)
 {
 }
 
 
 
 
+
+static constexpr size_t MAX_ENVELOPE_LINE_LENGTH = 16384;
 
 size_t cEnvelopeParser::Parse(const char * a_Data, size_t a_Size)
 {
@@ -36,6 +40,11 @@ size_t cEnvelopeParser::Parse(const char * a_Data, size_t a_Size)
 	size_t idxCRLF = m_IncomingData.find("\r\n", searchStart);
 	if (idxCRLF == AString::npos)
 	{
+		if (m_IncomingData.size() > MAX_ENVELOPE_LINE_LENGTH)
+		{
+			m_IsInHeaders = false;
+			return AString::npos;
+		}
 		// Not a complete line yet, all input consumed:
 		return a_Size;
 	}
@@ -44,12 +53,19 @@ size_t cEnvelopeParser::Parse(const char * a_Data, size_t a_Size)
 	size_t Last = 0;
 	do
 	{
+		if ((idxCRLF - Last) > MAX_ENVELOPE_LINE_LENGTH)
+		{
+			m_IsInHeaders = false;
+			return AString::npos;
+		}
 		if (idxCRLF == Last)
 		{
 			// This was the last line of the data. Finish whatever value has been cached and return:
 			NotifyLast();
 			m_IsInHeaders = false;
-			return a_Size - (m_IncomingData.size() - idxCRLF) + 2;
+			const size_t ConsumedTotal = idxCRLF + 2;
+			const size_t PriorSize = m_IncomingData.size() - a_Size;
+			return (ConsumedTotal >= PriorSize) ? (ConsumedTotal - PriorSize) : 0;
 		}
 		if (!ParseLine(m_IncomingData.c_str() + Last, idxCRLF - Last))
 		{
@@ -61,6 +77,11 @@ size_t cEnvelopeParser::Parse(const char * a_Data, size_t a_Size)
 		idxCRLF = m_IncomingData.find("\r\n", idxCRLF + 2);
 	} while (idxCRLF != AString::npos);
 	m_IncomingData.erase(0, Last);
+	if (m_IncomingData.size() > MAX_ENVELOPE_LINE_LENGTH)
+	{
+		m_IsInHeaders = false;
+		return AString::npos;
+	}
 
 	// Parsed all lines and still expecting more
 	return a_Size;
@@ -99,14 +120,29 @@ void cEnvelopeParser::NotifyLast(void)
 bool cEnvelopeParser::ParseLine(const char * a_Data, size_t a_Size)
 {
 	ASSERT(a_Size > 0);
-	if (a_Data[0] <= ' ')
+
+	// Reject bare CR, bare LF, NUL, and control characters (RFC 9112 section 2.2 / 5.5 smuggling prevention):
+	for (size_t i = 0; i < a_Size; ++i)
 	{
-		// This line is a continuation for the previous line
-		if (m_LastKey.empty())
+		const auto Ch = static_cast<unsigned char>(a_Data[i]);
+		if ((Ch == '\r') || (Ch == '\n') || ((Ch < 0x20) && (Ch != '\t')) || (Ch == 0x7f))
 		{
 			return false;
 		}
-		// Append, including the whitespace in a_Data[0]
+	}
+
+	if ((a_Data[0] == ' ') || (a_Data[0] == '\t'))
+	{
+		// This line is a continuation for the previous line (obs-fold)
+		if (!m_AllowObsFold || m_LastKey.empty())
+		{
+			return false;
+		}
+		// Append, including the whitespace in a_Data[0], while capping total unfolded header length:
+		if ((m_LastValue.size() > MAX_ENVELOPE_LINE_LENGTH) || (a_Size > (MAX_ENVELOPE_LINE_LENGTH - m_LastValue.size())))
+		{
+			return false;
+		}
 		m_LastValue.append(a_Data, a_Size);
 		return true;
 	}
@@ -117,16 +153,31 @@ bool cEnvelopeParser::ParseLine(const char * a_Data, size_t a_Size)
 	{
 		if (a_Data[i] == ':')
 		{
+			if (i == 0)
+			{
+				// Empty header field-name
+				return false;
+			}
 			m_LastKey.assign(a_Data, i);
-			if (a_Size > i + 1)
+			// Skip optional leading OWS (SP / HTAB) after ':' instead of blindly skipping 1 byte
+			// (RFC 9112 section 5.1: OWS is optional; blindly skipping i + 2 dropped the first digit of "Content-Length:15"!):
+			size_t ValStart = i + 1;
+			while ((ValStart < a_Size) && ((a_Data[ValStart] == ' ') || (a_Data[ValStart] == '\t')))
 			{
-				m_LastValue.assign(a_Data + i + 2, a_Size - i - 2);
+				++ValStart;
 			}
-			else
+			size_t ValEnd = a_Size;
+			while ((ValEnd > ValStart) && ((a_Data[ValEnd - 1] == ' ') || (a_Data[ValEnd - 1] == '\t')))
 			{
-				m_LastValue.clear();
+				--ValEnd;
 			}
+			m_LastValue.assign(a_Data + ValStart, ValEnd - ValStart);
 			return true;
+		}
+		if (!FormalKernels::IsHttpTokenChar(static_cast<unsigned char>(a_Data[i])))
+		{
+			// Invalid character (e.g. whitespace or control char) inside header field-name
+			return false;
 		}
 	}  // for i - a_Data[]
 
