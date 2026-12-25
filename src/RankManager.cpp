@@ -79,7 +79,11 @@ void cRankManager::Initialize(cMojangAPI & a_MojangAPI)
 	// If the default rank cannot be loaded, use the first rank:
 	if (m_DefaultRank.empty())
 	{
-		SetDefaultRank(GetAllRanks()[0]);
+		auto AllRanks = GetAllRanks();
+		if (!AllRanks.empty())
+		{
+			SetDefaultRank(AllRanks[0]);
+		}
 	}
 }
 

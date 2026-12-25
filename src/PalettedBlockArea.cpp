@@ -19,6 +19,10 @@ PalettedBlockArea PalettedBlockArea::createFilled(Vector3i aSize, const AString 
 	ASSERT(aSize.x > 0);
 	ASSERT(aSize.y > 0);
 	ASSERT(aSize.z > 0);
+	if ((aSize.x <= 0) || (aSize.y <= 0) || (aSize.z <= 0))
+	{
+		throw std::invalid_argument("PalettedBlockArea size must be positive");
+	}
 
 	PalettedBlockArea res;
 	auto numBlocks = static_cast<UInt64>(aSize.x) * static_cast<UInt64>(aSize.y) * static_cast<UInt64>(aSize.z);
@@ -140,41 +144,58 @@ void PalettedBlockArea::fill(const AString & aBlockTypeName, const BlockState & 
 
 void PalettedBlockArea::paste(const PalettedBlockArea & aSrc, const cCuboid & aSrcCuboid, Vector3i aDstOrigin)
 {
-	// Clamp the src cuboid, first by src itself, then by this PBA's coord range:
+	// Clamp the src cuboid to src's valid [0, aSrc.mSize) range:
 	cCuboid srcCuboid(aSrcCuboid);
 	srcCuboid.Sort();
 	srcCuboid.Clamp(aSrc.whole());
-	Vector3i maxSize = mSize - aDstOrigin;
-	srcCuboid.ClampSize(maxSize);
 	Vector3i dstOrigin(aDstOrigin);
 
-	// If any aDstOrigin coord is lower than 0, adjust the coord and src cuboid size:
+	// If any aDstOrigin coord is lower than 0, adjust the coord and src cuboid start:
 	if (dstOrigin.x < 0)
 	{
-		srcCuboid.p1.x -= dstOrigin.x;
-		if (srcCuboid.p1.x >= srcCuboid.p2.x)
+		Int64 newP1 = static_cast<Int64>(srcCuboid.p1.x) - static_cast<Int64>(dstOrigin.x);
+		if (newP1 >= srcCuboid.p2.x)
 		{
 			return;
 		}
+		srcCuboid.p1.x = static_cast<int>(newP1);
 		dstOrigin.x = 0;
 	}
 	if (dstOrigin.y < 0)
 	{
-		srcCuboid.p1.y -= dstOrigin.y;
-		if (srcCuboid.p1.y >= srcCuboid.p2.y)
+		Int64 newP1 = static_cast<Int64>(srcCuboid.p1.y) - static_cast<Int64>(dstOrigin.y);
+		if (newP1 >= srcCuboid.p2.y)
 		{
 			return;
 		}
+		srcCuboid.p1.y = static_cast<int>(newP1);
 		dstOrigin.y = 0;
 	}
 	if (dstOrigin.z < 0)
 	{
-		srcCuboid.p1.z -= dstOrigin.z;
-		if (srcCuboid.p1.z >= srcCuboid.p2.z)
+		Int64 newP1 = static_cast<Int64>(srcCuboid.p1.z) - static_cast<Int64>(dstOrigin.z);
+		if (newP1 >= srcCuboid.p2.z)
 		{
 			return;
 		}
+		srcCuboid.p1.z = static_cast<int>(newP1);
 		dstOrigin.z = 0;
+	}
+
+	// If dstOrigin is outside our bounds, nothing overlaps:
+	if ((dstOrigin.x >= mSize.x) || (dstOrigin.y >= mSize.y) || (dstOrigin.z >= mSize.z))
+	{
+		return;
+	}
+
+	// Clamp srcCuboid end so dstOrigin + (p2 - p1) <= mSize (use Int64 to avoid signed overflow):
+	srcCuboid.p2.x = static_cast<int>(std::min<Int64>(srcCuboid.p2.x, static_cast<Int64>(srcCuboid.p1.x) + (static_cast<Int64>(mSize.x) - dstOrigin.x)));
+	srcCuboid.p2.y = static_cast<int>(std::min<Int64>(srcCuboid.p2.y, static_cast<Int64>(srcCuboid.p1.y) + (static_cast<Int64>(mSize.y) - dstOrigin.y)));
+	srcCuboid.p2.z = static_cast<int>(std::min<Int64>(srcCuboid.p2.z, static_cast<Int64>(srcCuboid.p1.z) + (static_cast<Int64>(mSize.z) - dstOrigin.z)));
+
+	if ((srcCuboid.p1.x >= srcCuboid.p2.x) || (srcCuboid.p1.y >= srcCuboid.p2.y) || (srcCuboid.p1.z >= srcCuboid.p2.z))
+	{
+		return;
 	}
 
 	// Create a transform map from aSrc's palette to our palette:
@@ -219,13 +240,24 @@ void PalettedBlockArea::paste(const PalettedBlockArea & aSrc, const cCuboid & aS
 void PalettedBlockArea::crop(const cCuboid & aArea)
 {
 	cCuboid area(aArea);
+	area.Sort();
 	area.Clamp(whole());
 
-	// Copy the data:
+	if ((area.p1.x >= area.p2.x) || (area.p1.y >= area.p2.y) || (area.p1.z >= area.p2.z))
+	{
+		mSize = Vector3i(0, 0, 0);
+		mBlocks.clear();
+		return;
+	}
+
+	// Copy the data in-place (dstOfs <= srcOfs holds because dst strides <= src strides and minX, minY, minZ >= 0):
 	UInt32 srcStrideY = static_cast<UInt32>(size().x * size().z);
 	UInt32 srcStrideZ = static_cast<UInt32>(size().x);
-	UInt32 dstStrideY = static_cast<UInt32>(area.DifX() * area.DifZ());
-	UInt32 dstStrideZ = static_cast<UInt32>(area.DifZ());
+	UInt32 newSizeX = static_cast<UInt32>(area.DifX());
+	UInt32 newSizeY = static_cast<UInt32>(area.DifY());
+	UInt32 newSizeZ = static_cast<UInt32>(area.DifZ());
+	UInt32 dstStrideY = newSizeX * newSizeZ;
+	UInt32 dstStrideZ = newSizeX;
 	UInt32 minX = static_cast<UInt32>(area.p1.x);
 	UInt32 maxX = static_cast<UInt32>(area.p2.x);
 	UInt32 minY = static_cast<UInt32>(area.p1.y);
@@ -234,12 +266,12 @@ void PalettedBlockArea::crop(const cCuboid & aArea)
 	UInt32 maxZ = static_cast<UInt32>(area.p2.z);
 	for (UInt32 y = minY; y < maxY; ++y)
 	{
-		UInt32 srcOfsY = (y - minY) * srcStrideY;
-		UInt32 dstOfsY = y * dstStrideY;
+		UInt32 srcOfsY = y * srcStrideY;
+		UInt32 dstOfsY = (y - minY) * dstStrideY;
 		for (UInt32 z = minZ; z < maxZ; ++z)
 		{
-			UInt32 srcOfs = srcOfsY + (z - minZ) * srcStrideZ + minX;
-			UInt32 dstOfs = dstOfsY + z * dstStrideZ;
+			UInt32 srcOfs = srcOfsY + z * srcStrideZ + minX;
+			UInt32 dstOfs = dstOfsY + (z - minZ) * dstStrideZ;
 			for (UInt32 x = minX; x < maxX; ++x)
 			{
 				mBlocks[dstOfs] = mBlocks[srcOfs];
@@ -248,6 +280,9 @@ void PalettedBlockArea::crop(const cCuboid & aArea)
 			}
 		}
 	}
+
+	mSize = Vector3i(static_cast<int>(newSizeX), static_cast<int>(newSizeY), static_cast<int>(newSizeZ));
+	mBlocks.resize(static_cast<size_t>(dstStrideY) * static_cast<size_t>(newSizeY));
 }
 
 

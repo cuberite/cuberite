@@ -75,6 +75,7 @@ void cMapManager::TickMaps()
 
 cMap * cMapManager::GetMapData(unsigned int a_ID)
 {
+	cCSLock Lock(m_CS);
 	if (a_ID < m_MapData.size())
 	{
 		return &m_MapData[a_ID];
