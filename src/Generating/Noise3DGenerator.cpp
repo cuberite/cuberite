@@ -349,9 +349,9 @@ void cNoise3DGenerator::ComposeTerrain(cChunkDesc & a_ChunkDesc)
 
 cNoise3DComposable::cNoise3DComposable(int a_Seed) :
 	m_ChoiceNoise(a_Seed),
-	m_DensityNoiseA(a_Seed + 1),
-	m_DensityNoiseB(a_Seed + 2),
-	m_BaseNoise(a_Seed + 3),
+	m_DensityNoiseA(static_cast<int>(static_cast<UInt32>(a_Seed) + 1U)),
+	m_DensityNoiseB(static_cast<int>(static_cast<UInt32>(a_Seed) + 2U)),
+	m_BaseNoise(static_cast<int>(static_cast<UInt32>(a_Seed) + 3U)),
 	m_HeightAmplification(0.0),
 	m_MidPoint(0.0),
 	m_FrequencyX(0.0),
@@ -508,9 +508,9 @@ void cNoise3DComposable::GenShape(cChunkCoords a_ChunkCoords, cChunkDesc::Shape 
 
 cBiomalNoise3DComposable::cBiomalNoise3DComposable(int a_Seed, cBiomeGen & a_BiomeGen) :
 	m_ChoiceNoise(a_Seed),
-	m_DensityNoiseA(a_Seed + 1),
-	m_DensityNoiseB(a_Seed + 2),
-	m_BaseNoise(a_Seed + 3),
+	m_DensityNoiseA(static_cast<int>(static_cast<UInt32>(a_Seed) + 1U)),
+	m_DensityNoiseB(static_cast<int>(static_cast<UInt32>(a_Seed) + 2U)),
+	m_BaseNoise(static_cast<int>(static_cast<UInt32>(a_Seed) + 3U)),
 	m_BiomeGen(a_BiomeGen),
 	m_LastChunkCoords(0x7fffffff, 0x7fffffff)  // Set impossible coords for the chunk so that it's always considered stale
 {

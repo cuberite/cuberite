@@ -431,7 +431,7 @@ void cComposableGenerator::InitFinishGens(cIniFile & a_IniFile)
 		}
 		else if (NoCaseCompare(finisher, "DirtPockets") == 0)
 		{
-			auto Gen = std::make_unique<cFinishGenOrePockets>(m_Seed + 1, cFinishGenOrePockets::DefaultNaturalPatches());
+			auto Gen = std::make_unique<cFinishGenOrePockets>(static_cast<int>(static_cast<UInt32>(m_Seed) + 1U), cFinishGenOrePockets::DefaultNaturalPatches());
 			Gen->Initialize(a_IniFile, "DirtPockets");
 			m_FinishGens.push_back(std::move(Gen));
 		}
@@ -479,7 +479,7 @@ void cComposableGenerator::InitFinishGens(cIniFile & a_IniFile)
 		else if (NoCaseCompare(finisher, "LavaLakes") == 0)
 		{
 			int Probability = a_IniFile.GetValueSetI("Generator", "LavaLakesProbability", 10);
-			m_FinishGens.push_back(std::make_unique<cStructGenLakes>(m_Seed * 5 + 16873, E_BLOCK_STATIONARY_LAVA, *m_ShapeGen, Probability));
+			m_FinishGens.push_back(std::make_unique<cStructGenLakes>(static_cast<int>(static_cast<UInt32>(m_Seed) * 5U + 16873U), E_BLOCK_STATIONARY_LAVA, *m_ShapeGen, Probability));
 		}
 		else if (NoCaseCompare(finisher, "LavaSprings") == 0)
 		{
@@ -518,7 +518,7 @@ void cComposableGenerator::InitFinishGens(cIniFile & a_IniFile)
 		}
 		else if (NoCaseCompare(finisher, "NaturalPatches") == 0)
 		{
-			m_FinishGens.push_back(std::make_unique<cFinishGenOreNests>(m_Seed + 1, cFinishGenOreNests::DefaultNaturalPatches()));
+			m_FinishGens.push_back(std::make_unique<cFinishGenOreNests>(static_cast<int>(static_cast<UInt32>(m_Seed) + 1U), cFinishGenOreNests::DefaultNaturalPatches()));
 		}
 		else if (NoCaseCompare(finisher, "NetherClumpFoliage") == 0)
 		{
@@ -526,15 +526,15 @@ void cComposableGenerator::InitFinishGens(cIniFile & a_IniFile)
 		}
 		else if (NoCaseCompare(finisher, "NetherOreNests") == 0)
 		{
-			m_FinishGens.push_back(std::make_unique<cFinishGenOreNests>(m_Seed + 2, cFinishGenOreNests::DefaultNetherOres()));
+			m_FinishGens.push_back(std::make_unique<cFinishGenOreNests>(static_cast<int>(static_cast<UInt32>(m_Seed) + 2U), cFinishGenOreNests::DefaultNetherOres()));
 		}
 		else if (NoCaseCompare(finisher, "OreNests") == 0)
 		{
-			m_FinishGens.push_back(std::make_unique<cFinishGenOreNests>(m_Seed + 3, cFinishGenOreNests::DefaultOverworldOres()));
+			m_FinishGens.push_back(std::make_unique<cFinishGenOreNests>(static_cast<int>(static_cast<UInt32>(m_Seed) + 3U), cFinishGenOreNests::DefaultOverworldOres()));
 		}
 		else if (NoCaseCompare(finisher, "OrePockets") == 0)
 		{
-			auto Gen = std::make_unique<cFinishGenOrePockets>(m_Seed + 2, cFinishGenOrePockets::DefaultOverworldOres());
+			auto Gen = std::make_unique<cFinishGenOrePockets>(static_cast<int>(static_cast<UInt32>(m_Seed) + 2U), cFinishGenOrePockets::DefaultOverworldOres());
 			Gen->Initialize(a_IniFile, "OrePockets");
 			m_FinishGens.push_back(std::move(Gen));
 		}
@@ -661,7 +661,7 @@ void cComposableGenerator::InitFinishGens(cIniFile & a_IniFile)
 		else if (NoCaseCompare(finisher, "WaterLakes") == 0)
 		{
 			int Probability = a_IniFile.GetValueSetI("Generator", "WaterLakesProbability", 25);
-			m_FinishGens.push_back(std::make_unique<cStructGenLakes>(m_Seed * 3 + 652, E_BLOCK_STATIONARY_WATER, *m_ShapeGen, Probability));
+			m_FinishGens.push_back(std::make_unique<cStructGenLakes>(static_cast<int>(static_cast<UInt32>(m_Seed) * 3U + 652U), E_BLOCK_STATIONARY_WATER, *m_ShapeGen, Probability));
 		}
 		else if (NoCaseCompare(finisher, "WaterSprings") == 0)
 		{

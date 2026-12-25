@@ -42,7 +42,7 @@ class cStructGenDualRidgeCaves :
 public:
 	cStructGenDualRidgeCaves(int a_Seed, float a_Threshold) :
 		m_Noise1(a_Seed),
-		m_Noise2(2 * a_Seed + 19999),
+		m_Noise2(static_cast<int>(static_cast<UInt32>(2ULL * static_cast<UInt64>(static_cast<UInt32>(a_Seed)) + 19999ULL))),
 		m_Seed(a_Seed),
 		m_Threshold(a_Threshold)
 	{

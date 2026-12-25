@@ -37,19 +37,31 @@ cPlacedPiecePtr cPieceGeneratorBFSTree::PlaceStartingPiece(int a_BlockX, int a_B
 
 	// Choose a random one of the starting pieces:
 	cPieces StartingPieces = m_PiecePool.GetStartingPieces();
-	int Total = 0;
+	if (StartingPieces.empty())
+	{
+		return nullptr;
+	}
+	Int64 Total = 0;
 	for (cPieces::const_iterator itr = StartingPieces.begin(), end = StartingPieces.end(); itr != end; ++itr)
 	{
-		Total += m_PiecePool.GetStartingPieceWeight(**itr);
+		int Weight = m_PiecePool.GetStartingPieceWeight(**itr);
+		if (Weight > 0)
+		{
+			Total += Weight;
+		}
 	}
-	cPiece * StartingPiece;
+	cPiece * StartingPiece = StartingPieces.front();
 	if (Total > 0)
 	{
-		int Chosen = rnd % Total;
-		StartingPiece = StartingPieces.front();
+		Int64 Chosen = static_cast<Int64>(static_cast<UInt32>(rnd) % static_cast<UInt64>(Total));
 		for (cPieces::const_iterator itr = StartingPieces.begin(), end = StartingPieces.end(); itr != end; ++itr)
 		{
-			Chosen -= m_PiecePool.GetStartingPieceWeight(**itr);
+			int Weight = m_PiecePool.GetStartingPieceWeight(**itr);
+			if (Weight <= 0)
+			{
+				continue;
+			}
+			Chosen -= Weight;
 			if (Chosen <= 0)
 			{
 				StartingPiece = *itr;
@@ -60,9 +72,9 @@ cPlacedPiecePtr cPieceGeneratorBFSTree::PlaceStartingPiece(int a_BlockX, int a_B
 	else
 	{
 		// All pieces returned zero weight, but we need one to start. Choose with equal chance:
-		StartingPiece = StartingPieces[static_cast<size_t>(rnd) % StartingPieces.size()];
+		StartingPiece = StartingPieces[static_cast<size_t>(static_cast<UInt32>(rnd)) % StartingPieces.size()];
 	}
-	rnd = rnd >> 16;
+	const UInt32 RotRnd = static_cast<UInt32>(rnd) >> 16;
 
 	// Choose a random supported rotation:
 	int Rotations[4] = {0};
@@ -75,9 +87,12 @@ cPlacedPiecePtr cPieceGeneratorBFSTree::PlaceStartingPiece(int a_BlockX, int a_B
 			NumRotations += 1;
 		}
 	}
-	int Rotation = Rotations[rnd % NumRotations];
+	int Rotation = Rotations[RotRnd % static_cast<UInt32>(NumRotations)];
 	int BlockY = StartingPiece->GetStartingPieceHeight(a_BlockX, a_BlockZ);
-	ASSERT(BlockY >= 0);  // The vertical strategy should have been provided and should give valid coords
+	if (BlockY < 0)
+	{
+		BlockY = 0;
+	}
 
 	cPlacedPiece * res = new cPlacedPiece(nullptr, *StartingPiece, Vector3i(a_BlockX, BlockY, a_BlockZ), Rotation);
 
@@ -105,12 +120,16 @@ bool cPieceGeneratorBFSTree::TryPlacePieceAtConnector(
 )
 {
 	// Get a list of available connections:
+	if (a_Connector.m_Type == std::numeric_limits<int>::min())
+	{
+		return false;
+	}
 	cConnections Connections;
 	int WantedConnectorType = -a_Connector.m_Type;
 	cPieces AvailablePieces = m_PiecePool.GetPiecesWithConnector(WantedConnectorType);
 	Connections.reserve(AvailablePieces.size());
 	Vector3i ConnPos = cPiece::cConnector::AddDirection(a_Connector.m_Pos, a_Connector.m_Direction);  // The position at which the new connector should be placed - 1 block away from the current connector
-	int WeightTotal = 0;
+	Int64 WeightTotal = 0;
 	for (cPieces::iterator itrP = AvailablePieces.begin(), endP = AvailablePieces.end(); itrP != endP; ++itrP)
 	{
 		// Get the relative chance of this piece being generated in this path:
@@ -153,15 +172,14 @@ bool cPieceGeneratorBFSTree::TryPlacePieceAtConnector(
 			WeightTotal += Weight;
 		}  // for itrC - Connectors[]
 	}  // for itrP - AvailablePieces[]
-	if (Connections.empty())
+	if (Connections.empty() || (WeightTotal <= 0))
 	{
 		// No available connections, bail out
 		return false;
 	}
-	ASSERT(WeightTotal > 0);
 
 	// Choose a random connection from the list, based on the weights:
-	int rnd = (m_Noise.IntNoise3DInt(a_Connector.m_Pos.x, a_Connector.m_Pos.y, a_Connector.m_Pos.z) / 7) % WeightTotal;
+	Int64 rnd = static_cast<Int64>(static_cast<UInt32>(m_Noise.IntNoise3DInt(a_Connector.m_Pos.x, a_Connector.m_Pos.y, a_Connector.m_Pos.z) / 7) % static_cast<UInt64>(WeightTotal));
 	size_t ChosenIndex = 0;
 	for (cConnections::const_iterator itr = Connections.begin(), end = Connections.end(); itr != end; ++itr, ++ChosenIndex)
 	{
@@ -171,6 +189,10 @@ bool cPieceGeneratorBFSTree::TryPlacePieceAtConnector(
 			// This is the piece to choose
 			break;
 		}
+	}
+	if (ChosenIndex >= Connections.size())
+	{
+		ChosenIndex = Connections.size() - 1;
 	}
 	cConnection & Conn = Connections[ChosenIndex];
 
@@ -231,7 +253,12 @@ void cPieceGeneratorBFSTree::PlacePieces(int a_BlockX, int a_BlockZ, int a_MaxDe
 	cFreeConnectors ConnectorPool;
 
 	// Place the starting piece:
-	a_OutPieces.push_back(PlaceStartingPiece(a_BlockX, a_BlockZ, ConnectorPool));
+	auto StartPiece = PlaceStartingPiece(a_BlockX, a_BlockZ, ConnectorPool);
+	if (StartPiece == nullptr)
+	{
+		return;
+	}
+	a_OutPieces.push_back(std::move(StartPiece));
 
 	/*
 	// DEBUG:
@@ -254,7 +281,7 @@ void cPieceGeneratorBFSTree::PlacePieces(int a_BlockX, int a_BlockZ, int a_MaxDe
 	size_t NumProcessed = 0;
 	while (ConnectorPool.size() > NumProcessed)
 	{
-		cFreeConnector & Conn = ConnectorPool[NumProcessed];
+		const cFreeConnector Conn = ConnectorPool[NumProcessed];
 		if (Conn.m_Piece->GetDepth() < a_MaxDepth)
 		{
 			if (TryPlacePieceAtConnector(*Conn.m_Piece, Conn.m_Connector, a_OutPieces, ConnectorPool))

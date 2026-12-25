@@ -422,7 +422,7 @@ void cStructGenLakes::CreateLakeImage(int a_ChunkX, int a_ChunkZ, int a_MaxLakeH
 
 cStructGenDirectOverhangs::cStructGenDirectOverhangs(int a_Seed) :
 	m_Noise1(a_Seed),
-	m_Noise2(a_Seed + 1000)
+	m_Noise2(static_cast<int>(static_cast<UInt32>(a_Seed) + 1000U))
 {
 }
 
@@ -537,10 +537,10 @@ bool cStructGenDirectOverhangs::HasWantedBiome(cChunkDesc & a_ChunkDesc) const
 // cStructGenDistortedMembraneOverhangs:
 
 cStructGenDistortedMembraneOverhangs::cStructGenDistortedMembraneOverhangs(int a_Seed) :
-	m_NoiseX(a_Seed + 1000),
-	m_NoiseY(a_Seed + 2000),
-	m_NoiseZ(a_Seed + 3000),
-	m_NoiseH(a_Seed + 4000)
+	m_NoiseX(static_cast<int>(static_cast<UInt32>(a_Seed) + 1000U)),
+	m_NoiseY(static_cast<int>(static_cast<UInt32>(a_Seed) + 2000U)),
+	m_NoiseZ(static_cast<int>(static_cast<UInt32>(a_Seed) + 3000U)),
+	m_NoiseH(static_cast<int>(static_cast<UInt32>(a_Seed) + 4000U))
 {
 }
 

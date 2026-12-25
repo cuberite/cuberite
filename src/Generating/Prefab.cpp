@@ -359,13 +359,16 @@ void cPrefab::ParseCharMap(CharMap & a_CharMapOut, const char * a_CharMapDef)
 			continue;
 		}
 		unsigned char Src = static_cast<unsigned char>(CharDef[0][0]);
-		ASSERT(a_CharMapOut[Src].m_BlockMeta == 16);  // This letter has not been assigned yet?
+		if (a_CharMapOut[Src].m_BlockMeta != 16)
+		{
+			LOGWARNING("Duplicate prefab CharMap entry for '%c', overwriting.", static_cast<char>(Src));
+		}
 		a_CharMapOut[Src].m_BlockType = static_cast<BLOCKTYPE>(atoi(CharDef[1].c_str()));
 		NIBBLETYPE BlockMeta = 0;
 		if ((NumElements >= 3) && !CharDef[2].empty())
 		{
-			BlockMeta = static_cast<NIBBLETYPE>(atoi(CharDef[2].c_str()));
-			ASSERT((BlockMeta <= 15));
+			int ParsedMeta = atoi(CharDef[2].c_str());
+			BlockMeta = static_cast<NIBBLETYPE>(std::clamp(ParsedMeta, 0, 15));
 		}
 		a_CharMapOut[Src].m_BlockMeta = BlockMeta;
 	}  // for itr - Lines[]
@@ -377,17 +380,35 @@ void cPrefab::ParseCharMap(CharMap & a_CharMapOut, const char * a_CharMapDef)
 
 void cPrefab::ParseBlockImage(const CharMap & a_CharMap, const char * a_BlockImage)
 {
+	if ((a_BlockImage == nullptr) || (m_Size.x <= 0) || (m_Size.y <= 0) || (m_Size.z <= 0))
+	{
+		return;
+	}
+	const size_t ImageLen = std::strlen(a_BlockImage);
+	const size_t SizeX = static_cast<size_t>(m_Size.x);
+	const size_t SizeZ = static_cast<size_t>(m_Size.z);
+
 	// Map each letter in the a_BlockImage (from the in-source definition) to real blocktype / blockmeta:
 	for (int y = 0; y < m_Size.y; y++)
 	{
 		for (int z = 0; z < m_Size.z; z++)
 		{
-			const unsigned char * BlockImage = reinterpret_cast<const unsigned char *>(a_BlockImage + y * m_Size.x * m_Size.z + z * m_Size.x);
-			for (int x = 0; x < m_Size.x; x++)
+			const size_t RowOffset = static_cast<size_t>(y) * SizeX * SizeZ + static_cast<size_t>(z) * SizeX;
+			if (RowOffset >= ImageLen)
+			{
+				return;
+			}
+			const size_t RowAvail = std::min<size_t>(SizeX, ImageLen - RowOffset);
+			const unsigned char * BlockImage = reinterpret_cast<const unsigned char *>(a_BlockImage + RowOffset);
+			for (size_t x = 0; x < RowAvail; x++)
 			{
 				const sBlockTypeDef & MappedValue = a_CharMap[BlockImage[x]];
-				ASSERT(MappedValue.m_BlockMeta != 16);  // Using a letter not defined in the CharMap?
-				m_BlockArea[0].SetRelBlockTypeMeta(x, y, z, MappedValue.m_BlockType, MappedValue.m_BlockMeta);
+				if (MappedValue.m_BlockMeta == 16)
+				{
+					// Unassigned character in image; leave block as air instead of asserting on malformed data
+					continue;
+				}
+				m_BlockArea[0].SetRelBlockTypeMeta(static_cast<int>(x), y, z, MappedValue.m_BlockType, MappedValue.m_BlockMeta);
 			}
 		}
 	}
@@ -482,7 +503,6 @@ void cPrefab::ParseDepthWeight(const char * a_DepthWeightDef)
 		}
 
 		// Save to map:
-		ASSERT(m_DepthWeight.find(Depth) == m_DepthWeight.end());  // Not a duplicate
 		m_DepthWeight[Depth] = Weight;
 	}  // for itr - Defs[]
 }
