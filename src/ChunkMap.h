@@ -304,27 +304,27 @@ private:
 
 	/** A map of chunk coordinates to chunks.
 	Uses a map (as opposed to unordered_map) because sorted maps are apparently faster. */
-	std::map<cChunkCoords, cChunk> m_Chunks;
+	std::map<cChunkCoords, cChunk> m_Chunks TSA_GUARDED_BY(m_CSChunks);
 
 	cEvent m_evtChunkValid;  // Set whenever any chunk becomes valid, via ChunkValidated()
 
 	cWorld * m_World;
 
 	/** The cChunkStay descendants that are currently enabled in this chunkmap */
-	cChunkStays m_ChunkStays;
+	cChunkStays m_ChunkStays TSA_GUARDED_BY(m_CSChunks);
 
 	/** Returns or creates and returns a chunk pointer corresponding to the given chunk coordinates.
 	Emplaces this chunk in the chunk map. */
-	cChunk & ConstructChunk(int a_ChunkX, int a_ChunkZ);
+	cChunk & ConstructChunk(int a_ChunkX, int a_ChunkZ) TSA_REQUIRES(m_CSChunks);
 
 	/** Constructs a chunk and queues it for loading / generating if not valid, returning it */
-	cChunk & GetChunk(int a_ChunkX, int a_ChunkZ);
+	cChunk & GetChunk(int a_ChunkX, int a_ChunkZ) TSA_REQUIRES(m_CSChunks);
 
 	/** Locates a chunk ptr in the chunkmap; doesn't create it when not found; assumes m_CSChunks is locked. To be called only from cChunkMap. */
-	cChunk * FindChunk(int a_ChunkX, int a_ChunkZ);
+	cChunk * FindChunk(int a_ChunkX, int a_ChunkZ) TSA_REQUIRES(m_CSChunks);
 
 	/** Locates a chunk ptr in the chunkmap; doesn't create it when not found; assumes m_CSChunks is locked. To be called only from cChunkMap. */
-	const cChunk * FindChunk(int a_ChunkX, int a_ChunkZ) const;
+	const cChunk * FindChunk(int a_ChunkX, int a_ChunkZ) const TSA_REQUIRES(m_CSChunks);
 
 	/** Adds a new cChunkStay descendant to the internal list of ChunkStays; loads its chunks.
 	To be used only by cChunkStay; others should use cChunkStay::Enable() instead */

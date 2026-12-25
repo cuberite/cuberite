@@ -154,6 +154,17 @@ cObjective::Score cObjective::AddScore(const AString & a_Name, cObjective::Score
 
 
 
+cObjective::Score cObjective::AddScoreWithoutBroadcast(const AString & a_Name, cObjective::Score a_Delta)
+{
+	Score NewScore = m_Scores[a_Name] + a_Delta;
+	m_Scores[a_Name] = NewScore;
+	return NewScore;
+}
+
+
+
+
+
 cObjective::Score cObjective::SubScore(const AString & a_Name, cObjective::Score a_Delta)
 {
 	// TODO 2014-01-19 xdot: Potential optimization - Reuse iterator
@@ -284,21 +295,25 @@ cScoreboard::cScoreboard(cWorld * a_World) : m_World(a_World)
 
 cObjective * cScoreboard::RegisterObjective(const AString & a_Name, const AString & a_DisplayName, cObjective::eType a_Type)
 {
-	cObjective Objective(a_Name, a_DisplayName, a_Type, m_World);
-
-	std::pair<cObjectiveMap::iterator, bool> Status = m_Objectives.insert(cNamedObjective(a_Name, Objective));
-
-	if (Status.second)
+	cObjective * Inserted = nullptr;
 	{
+		cCSLock Lock(m_CSObjectives);
+		cObjective Objective(a_Name, a_DisplayName, a_Type, m_World);
+
+		std::pair<cObjectiveMap::iterator, bool> Status = m_Objectives.insert(cNamedObjective(a_Name, Objective));
+		if (Status.second)
+		{
+			Inserted = &Status.first->second;
+		}
+	}
+
+	if (Inserted != nullptr)
+	{
+		// Broadcast outside m_CSObjectives to prevent AB-BA deadlocks with cChunkMap::m_CSChunks:
 		ASSERT(m_World != nullptr);
 		m_World->BroadcastScoreboardObjective(a_Name, a_DisplayName, 0);
-
-		return &Status.first->second;
 	}
-	else
-	{
-		return nullptr;
-	}
+	return Inserted;
 }
 
 
@@ -307,27 +322,41 @@ cObjective * cScoreboard::RegisterObjective(const AString & a_Name, const AStrin
 
 bool cScoreboard::RemoveObjective(const AString & a_Name)
 {
-	cCSLock Lock(m_CSObjectives);
-
-	cObjectiveMap::iterator it = m_Objectives.find(a_Name);
-
-	if (it == m_Objectives.end())
+	AString RemovedName;
+	AString RemovedDisplayName;
+	std::vector<eDisplaySlot> ClearedSlots;
 	{
-		return false;
-	}
+		cCSLock Lock(m_CSObjectives);
 
-	ASSERT(m_World != nullptr);
-	m_World->BroadcastScoreboardObjective(it->second.GetName(), it->second.GetDisplayName(), 1);
+		cObjectiveMap::iterator it = m_Objectives.find(a_Name);
 
-	for (unsigned int i = 0; i < static_cast<unsigned int>(dsCount); ++i)
-	{
-		if (m_Display[i] == &it->second)
+		if (it == m_Objectives.end())
 		{
-			SetDisplay(nullptr, static_cast<eDisplaySlot>(i));
+			return false;
 		}
+
+		RemovedName = it->second.GetName();
+		RemovedDisplayName = it->second.GetDisplayName();
+
+		for (unsigned int i = 0; i < static_cast<unsigned int>(dsCount); ++i)
+		{
+			if (m_Display[i] == &it->second)
+			{
+				m_Display[i] = nullptr;
+				ClearedSlots.push_back(static_cast<eDisplaySlot>(i));
+			}
+		}
+
+		m_Objectives.erase(it);
 	}
 
-	m_Objectives.erase(it);
+	// Broadcast outside m_CSObjectives to prevent AB-BA deadlocks with cChunkMap::m_CSChunks:
+	ASSERT(m_World != nullptr);
+	m_World->BroadcastScoreboardObjective(RemovedName, RemovedDisplayName, 1);
+	for (const eDisplaySlot Slot : ClearedSlots)
+	{
+		m_World->BroadcastDisplayObjective("", Slot);
+	}
 
 	return true;
 }
@@ -361,6 +390,7 @@ cTeam * cScoreboard::RegisterTeam(
 	const AString & a_Prefix, const AString & a_Suffix
 )
 {
+	cCSLock Lock(m_CSTeams);
 	auto [TeamIterator, TeamExists] = m_Teams.try_emplace(a_Name, a_Name, a_DisplayName, a_Prefix, a_Suffix);
 
 	if (!TeamExists && GetTeam(a_Name))
@@ -418,6 +448,7 @@ cTeam * cScoreboard::GetTeam(const AString & a_Name)
 
 AStringVector cScoreboard::GetTeamNames()
 {
+	cCSLock Lock(m_CSTeams);
 	AStringVector TeamNames;
 
 	for (const auto & Team: m_Teams)
@@ -453,11 +484,25 @@ cTeam * cScoreboard::QueryPlayerTeam(const AString & a_Name)
 
 void cScoreboard::SetDisplay(const AString & a_Objective, eDisplaySlot a_Slot)
 {
-	ASSERT(a_Slot < dsCount);
+	if (static_cast<size_t>(a_Slot) >= static_cast<size_t>(dsCount))
+	{
+		return;
+	}
 
-	cObjective * Objective = GetObjective(a_Objective);
+	AString ObjectiveName;
+	{
+		cCSLock Lock(m_CSObjectives);
+		auto it = m_Objectives.find(a_Objective);
+		cObjective * Objective = (it != m_Objectives.end()) ? &it->second : nullptr;
+		m_Display[a_Slot] = Objective;
+		if (Objective != nullptr)
+		{
+			ObjectiveName = Objective->GetName();
+		}
+	}
 
-	SetDisplay(Objective, a_Slot);
+	ASSERT(m_World != nullptr);
+	m_World->BroadcastDisplayObjective(ObjectiveName, a_Slot);
 }
 
 
@@ -466,10 +511,23 @@ void cScoreboard::SetDisplay(const AString & a_Objective, eDisplaySlot a_Slot)
 
 void cScoreboard::SetDisplay(cObjective * a_Objective, eDisplaySlot a_Slot)
 {
-	m_Display[a_Slot] = a_Objective;
+	if (static_cast<size_t>(a_Slot) >= static_cast<size_t>(dsCount))
+	{
+		return;
+	}
+
+	AString ObjectiveName;
+	{
+		cCSLock Lock(m_CSObjectives);
+		m_Display[a_Slot] = a_Objective;
+		if (a_Objective != nullptr)
+		{
+			ObjectiveName = a_Objective->GetName();
+		}
+	}
 
 	ASSERT(m_World != nullptr);
-	m_World->BroadcastDisplayObjective(a_Objective ? a_Objective->GetName() : "", a_Slot);
+	m_World->BroadcastDisplayObjective(ObjectiveName, a_Slot);
 }
 
 
@@ -478,8 +536,12 @@ void cScoreboard::SetDisplay(cObjective * a_Objective, eDisplaySlot a_Slot)
 
 cObjective * cScoreboard::GetObjectiveIn(eDisplaySlot a_Slot)
 {
-	ASSERT(a_Slot < dsCount);
+	if (static_cast<size_t>(a_Slot) >= static_cast<size_t>(dsCount))
+	{
+		return nullptr;
+	}
 
+	cCSLock Lock(m_CSObjectives);
 	return m_Display[a_Slot];
 }
 
@@ -549,14 +611,26 @@ bool cScoreboard::ForEachTeam(cTeamCallback a_Callback)
 
 void cScoreboard::AddPlayerScore(const AString & a_Name, cObjective::eType a_Type, cObjective::Score a_Value)
 {
-	cCSLock Lock(m_CSObjectives);
-
-	for (cObjectiveMap::iterator it = m_Objectives.begin(); it != m_Objectives.end(); ++it)
+	// Update scores under m_CSObjectives and broadcast outside the lock so m_CSObjectives
+	// never nests over cChunkMap::m_CSChunks (via BroadcastScoreUpdate -> ForEachPlayer):
+	std::vector<std::pair<AString, cObjective::Score>> Updates;
 	{
-		if (it->second.GetType() == a_Type)
+		cCSLock Lock(m_CSObjectives);
+
+		for (cObjectiveMap::iterator it = m_Objectives.begin(); it != m_Objectives.end(); ++it)
 		{
-			it->second.AddScore(a_Name, a_Value);
+			if (it->second.GetType() == a_Type)
+			{
+				const auto NewScore = it->second.AddScoreWithoutBroadcast(a_Name, a_Value);
+				Updates.emplace_back(it->second.GetName(), NewScore);
+			}
 		}
+	}
+
+	ASSERT(m_World != nullptr);
+	for (const auto & Update : Updates)
+	{
+		m_World->BroadcastScoreUpdate(Update.first, a_Name, Update.second, 0);
 	}
 }
 
@@ -591,6 +665,7 @@ void cScoreboard::SendTo(cClientHandle & a_Client)
 
 size_t cScoreboard::GetNumObjectives(void) const
 {
+	cCSLock Lock(m_CSObjectives);
 	return m_Objectives.size();
 }
 
@@ -600,6 +675,7 @@ size_t cScoreboard::GetNumObjectives(void) const
 
 size_t cScoreboard::GetNumTeams(void) const
 {
+	cCSLock Lock(m_CSTeams);
 	return m_Teams.size();
 }
 
