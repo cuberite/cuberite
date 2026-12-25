@@ -111,10 +111,24 @@ void cNetherPortalScanner::OnChunkAvailable(int a_ChunkX, int a_ChunkZ)
 		const Vector3d m_Position;
 
 		const int m_MaxY;
-	} Callback(a_ChunkX, a_ChunkZ, m_FoundPortal, m_PortalLoc, m_Position, m_MaxY);
+	};
+
+	bool LocalFound = false;
+	Vector3i LocalPortalLoc;
+	PortalSearchCallback Callback(a_ChunkX, a_ChunkZ, LocalFound, LocalPortalLoc, m_Position, m_MaxY);
 
 	[[maybe_unused]] const bool Result = m_World.GetChunkData({ a_ChunkX, a_ChunkZ }, Callback);
 	ASSERT(Result);
+
+	if (LocalFound)
+	{
+		std::lock_guard<std::mutex> Lock(m_FoundMutex);
+		if (!m_FoundPortal || ((Vector3d(LocalPortalLoc) - m_Position).SqrLength() < (Vector3d(m_PortalLoc) - m_Position).SqrLength()))
+		{
+			m_FoundPortal = true;
+			m_PortalLoc = LocalPortalLoc;
+		}
+	}
 }
 
 

@@ -777,6 +777,7 @@ void cChunk::TickBlock(const Vector3i a_RelPos)
 
 void cChunk::MoveEntityToNewChunk(OwnedEntity a_Entity)
 {
+	ASSERT(m_ChunkMap->GetCS().IsLockedByCurrentThread());
 	cChunk * Neighbor = GetNeighborChunk(a_Entity->GetChunkX() * cChunkDef::Width, a_Entity->GetChunkZ() * cChunkDef::Width);
 	if (Neighbor == nullptr)
 	{
@@ -1827,6 +1828,7 @@ cChunk * cChunk::GetNeighborChunk(int a_BlockX, int a_BlockZ)
 
 cChunk * cChunk::GetRelNeighborChunk(int a_RelX, int a_RelZ)
 {
+	ASSERT(m_ChunkMap->GetCS().IsLockedByCurrentThread());
 	// If the relative coords are too far away, use the parent's chunk lookup instead:
 	if ((a_RelX < -128) || (a_RelX > 128) || (a_RelZ < -128) || (a_RelZ > 128))
 	{
@@ -1894,6 +1896,7 @@ cChunk * cChunk::GetRelNeighborChunk(int a_RelX, int a_RelZ)
 
 cChunk * cChunk::GetRelNeighborChunkAdjustCoords(Vector3i & a_RelPos) const
 {
+	ASSERT(m_ChunkMap->GetCS().IsLockedByCurrentThread());
 	cChunk * ToReturn = const_cast<cChunk *>(this);
 
 	// The most common case: inside this chunk:

@@ -110,8 +110,8 @@ protected:
 	cChunkDataSerializer m_Serializer;
 
 	cCriticalSection  m_CS;
-	std::priority_queue<sChunkQueue> m_SendChunks;
-	std::unordered_map<cChunkCoords, sSendChunk, cChunkCoordsHash> m_ChunkInfo;
+	std::priority_queue<sChunkQueue> m_SendChunks TSA_GUARDED_BY(m_CS);
+	std::unordered_map<cChunkCoords, sSendChunk, cChunkCoordsHash> m_ChunkInfo TSA_GUARDED_BY(m_CS);
 	cEvent m_evtQueue;  // Set when anything is added to m_ChunksReady
 
 	// Data about the chunk that is being sent:

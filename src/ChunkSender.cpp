@@ -180,8 +180,9 @@ void cChunkSender::Execute(void)
 				auto clients = std::move(itr->second.m_Clients);
 				m_ChunkInfo.erase(itr);
 
-				cCSUnlock Unlock(Lock);
+				Lock.Unlock();
 				SendChunk(Chunk.m_ChunkX, Chunk.m_ChunkZ, clients);
+				Lock.Lock();
 			}
 		}
 	}  // while (!m_ShouldTerminate)

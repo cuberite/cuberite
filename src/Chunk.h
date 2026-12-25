@@ -180,13 +180,13 @@ public:
 
 	/** Returns the chunk into which the relatively-specified block belongs, by walking the neighbors.
 	Will return self if appropriate. Returns nullptr if not reachable through neighbors. */
-	cChunk * GetRelNeighborChunk(int a_RelX, int a_RelZ);
+	cChunk * GetRelNeighborChunk(int a_RelX, int a_RelZ) TSA_NO_THREAD_SAFETY_ANALYSIS;
 
 	/** Returns the chunk into which the relatively-specified block belongs.
 	Also modifies the relative coords from this-relative to return-relative.
 	Will return self if appropriate.
 	Will try walking the neighbors first; if that fails, will query the chunkmap. */
-	cChunk * GetRelNeighborChunkAdjustCoords(Vector3i & a_RelPos) const;
+	cChunk * GetRelNeighborChunkAdjustCoords(Vector3i & a_RelPos) const TSA_NO_THREAD_SAFETY_ANALYSIS;
 
 	EMCSBiome GetBiomeAt(int a_RelX, int a_RelZ) const {return cChunkDef::GetBiome(m_BiomeMap, a_RelX, a_RelZ); }
 
@@ -565,7 +565,7 @@ private:
 	int GrowPlantAt(Vector3i a_RelPos, int a_NumStages = 1);
 
 	/** Called by Tick() when an entity moves out of this chunk into a neighbor; moves the entity and sends spawn / despawn packet to clients */
-	void MoveEntityToNewChunk(OwnedEntity a_Entity);
+	void MoveEntityToNewChunk(OwnedEntity a_Entity) TSA_NO_THREAD_SAFETY_ANALYSIS;
 
 	/** Check m_Entities for cPlayer objects. */
 	bool HasPlayerEntities() const;

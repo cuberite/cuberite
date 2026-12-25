@@ -312,7 +312,7 @@ cWorld::cWorld(
 	int GameMode                  = IniFile.GetValueSetI("General",       "Gamemode",                    static_cast<int>(m_GameMode));
 	int Weather                   = IniFile.GetValueSetI("General",       "Weather",                     static_cast<int>(m_Weather));
 
-	m_WorldAge = std::chrono::milliseconds(IniFile.GetValueSetI("General", "WorldAgeMS", 0LL));
+	m_WorldAge.store(IniFile.GetValueSetI("General", "WorldAgeMS", 0LL), std::memory_order_relaxed);
 
 	// Load the weather frequency data:
 	if (m_Dimension == dimOverworld)
@@ -406,7 +406,7 @@ cWorld::cWorld(
 	cComposableGenerator::InitializeGeneratorDefaults(IniFile, m_Dimension);
 
 	InitializeAndLoadMobSpawningValues(IniFile);
-	m_WorldDate = cTickTime(IniFile.GetValueSetI("General", "TimeInTicks", GetWorldDate().count()));
+	m_WorldDate.store(std::chrono::duration_cast<std::chrono::milliseconds>(cTickTime(IniFile.GetValueSetI("General", "TimeInTicks", GetWorldDate().count()))).count(), std::memory_order_relaxed);
 
 	// preallocate some memory for ticking blocks so we don't need to allocate that often
 	m_BlockTickQueue.reserve(1000);
@@ -481,7 +481,8 @@ cTickTime cWorld::GetTimeOfDay(void) const
 {
 	using namespace std::chrono_literals;
 
-	return std::chrono::duration_cast<cTickTime>(m_WorldDate % 20min);
+	const auto WorldDate = std::chrono::milliseconds(m_WorldDate.load(std::memory_order_relaxed));
+	return std::chrono::duration_cast<cTickTime>(WorldDate % 20min);
 }
 
 
@@ -490,7 +491,7 @@ cTickTime cWorld::GetTimeOfDay(void) const
 
 cTickTimeLong cWorld::GetWorldAge(void) const
 {
-	return std::chrono::duration_cast<cTickTimeLong>(m_WorldAge);
+	return std::chrono::duration_cast<cTickTimeLong>(std::chrono::milliseconds(m_WorldAge.load(std::memory_order_relaxed)));
 }
 
 
@@ -499,7 +500,7 @@ cTickTimeLong cWorld::GetWorldAge(void) const
 
 cTickTimeLong cWorld::GetWorldDate() const
 {
-	return std::chrono::duration_cast<cTickTimeLong>(m_WorldDate);
+	return std::chrono::duration_cast<cTickTimeLong>(std::chrono::milliseconds(m_WorldDate.load(std::memory_order_relaxed)));
 }
 
 
@@ -519,7 +520,9 @@ void cWorld::SetTimeOfDay(const cTickTime a_TimeOfDay)
 {
 	using namespace std::chrono_literals;
 
-	m_WorldDate = (m_WorldDate / 20min) * 20min + a_TimeOfDay;
+	const auto WorldDate = std::chrono::milliseconds(m_WorldDate.load(std::memory_order_relaxed));
+	const auto NewDate = std::chrono::duration_cast<std::chrono::milliseconds>((WorldDate / 20min) * 20min + a_TimeOfDay);
+	m_WorldDate.store(NewDate.count(), std::memory_order_relaxed);
 	UpdateSkyDarkness();
 	BroadcastTimeUpdate();
 }
@@ -838,8 +841,12 @@ bool cWorld::CanSpawnAt(int a_X, int & a_Y, int a_Z)
 	// Increase this by two, because we need two more blocks for body and head
 	auto Height = GetHeight(static_cast<int>(a_X), static_cast<int>(a_Z));
 	ASSERT(Height.has_value());
-	static const int HighestSpawnPoint = *Height + 2;
-	static const int LowestSpawnPoint = static_cast<int>(HighestSpawnPoint / 2.0f);
+	if (!Height.has_value())
+	{
+		return false;
+	}
+	const int HighestSpawnPoint = *Height + 2;
+	const int LowestSpawnPoint = static_cast<int>(HighestSpawnPoint / 2.0f);
 
 	for (int PotentialY = HighestSpawnPoint; PotentialY > LowestSpawnPoint; --PotentialY)
 	{
@@ -1018,7 +1025,7 @@ void cWorld::Stop(cDeadlockDetect & a_DeadlockDetect)
 		IniFile.SetValueB("General", "IsDaylightCycleEnabled", m_IsDaylightCycleEnabled);
 		IniFile.SetValueI("General", "Weather", static_cast<int>(m_Weather));
 		IniFile.SetValueI("General", "TimeInTicks", GetWorldDate().count());
-		IniFile.SetValueI("General", "WorldAgeMS", static_cast<Int64>(m_WorldAge.count()));
+		IniFile.SetValueI("General", "WorldAgeMS", static_cast<Int64>(m_WorldAge.load(std::memory_order_relaxed)));
 	IniFile.WriteFile(m_IniFileName);
 
 	m_TickThread.Stop();
@@ -1049,12 +1056,12 @@ void cWorld::Tick(std::chrono::milliseconds a_Dt, std::chrono::milliseconds a_La
 	// Notify the plugins:
 	cPluginManager::Get()->CallHookWorldTick(*this, a_Dt, a_LastTickDurationMSec);
 
-	m_WorldAge += a_Dt;
+	const auto WorldAge = std::chrono::milliseconds(m_WorldAge.fetch_add(a_Dt.count(), std::memory_order_relaxed) + a_Dt.count());
 	m_WorldTickAge++;
 
 	if (m_IsDaylightCycleEnabled)
 	{
-		m_WorldDate += a_Dt;
+		m_WorldDate.fetch_add(a_Dt.count(), std::memory_order_relaxed);
 
 		// Updates the sky darkness based on current time of day:
 		UpdateSkyDarkness();
@@ -1096,12 +1103,12 @@ void cWorld::Tick(std::chrono::milliseconds a_Dt, std::chrono::milliseconds a_La
 		Player->GetClientHandle()->ProcessProtocolOut();
 	}
 
-	if (m_WorldAge - m_LastChunkCheck > std::chrono::seconds(10))
+	if (WorldAge - m_LastChunkCheck > std::chrono::seconds(10))
 	{
 		// Unload every 10 seconds
 		UnloadUnusedChunks();
 
-		if (m_WorldAge - m_LastSave > std::chrono::minutes(5))
+		if (WorldAge - m_LastSave > std::chrono::minutes(5))
 		{
 			// Save every 5 minutes
 			SaveAllChunks();
@@ -1166,45 +1173,55 @@ void cWorld::TickWeather(float a_Dt)
 
 void cWorld::TickMobs(std::chrono::milliseconds a_Dt)
 {
-	// _X 2013_10_22: This is a quick fix for #283 - the world needs to be locked while ticking mobs
-	cWorld::cLock Lock(*this);
-
-	// before every Mob action, we have to count them depending on the distance to players, on their family ...
-	cMobCensus MobCensus;
-	m_ChunkMap.CollectMobCensus(MobCensus);
-	if (m_bAnimals)
+	// Collect newly spawned mobs under the world lock, then finalize them (which invokes Lua
+	// plugin hooks like HOOK_SPAWNING_MONSTER) after releasing the world lock to prevent
+	// AB-BA deadlocks with plugins that lock World chunkmap (e.g. BroadcastChat / ForEachPlayer):
+	std::vector<std::unique_ptr<cMonster>> SpawnedMobs;
 	{
-		// Spawning is enabled, spawn now:
-		static const cMonster::eFamily AllFamilies[] =
+		// _X 2013_10_22: This is a quick fix for #283 - the world needs to be locked while ticking mobs
+		cWorld::cLock Lock(*this);
+
+		// before every Mob action, we have to count them depending on the distance to players, on their family ...
+		cMobCensus MobCensus;
+		m_ChunkMap.CollectMobCensus(MobCensus);
+		if (m_bAnimals)
 		{
-			cMonster::mfHostile,
-			cMonster::mfPassive,
-			cMonster::mfAmbient,
-			cMonster::mfWater,
-		} ;
-		for (size_t i = 0; i < ARRAYCOUNT(AllFamilies); i++)
-		{
-			cMonster::eFamily Family = AllFamilies[i];
-			if (
-				(m_LastSpawnMonster[Family] > (m_WorldTickAge - cMonster::GetSpawnDelay(Family))) ||  // Not reached the needed ticks before the next round
-				MobCensus.IsCapped(Family)
-			)
+			// Spawning is enabled, spawn now:
+			static const cMonster::eFamily AllFamilies[] =
 			{
-				continue;
-			}
-			m_LastSpawnMonster[Family] = m_WorldTickAge;
-			cMobSpawner Spawner(Family, m_AllowedMobs);
-			if (Spawner.CanSpawnAnything())
+				cMonster::mfHostile,
+				cMonster::mfPassive,
+				cMonster::mfAmbient,
+				cMonster::mfWater,
+			} ;
+			for (size_t i = 0; i < ARRAYCOUNT(AllFamilies); i++)
 			{
-				m_ChunkMap.SpawnMobs(Spawner);
-				// do the spawn
-				for (auto & Mob : Spawner.getSpawned())
+				cMonster::eFamily Family = AllFamilies[i];
+				if (
+					(m_LastSpawnMonster[Family] > (m_WorldTickAge - cMonster::GetSpawnDelay(Family))) ||  // Not reached the needed ticks before the next round
+					MobCensus.IsCapped(Family)
+				)
 				{
-					SpawnMobFinalize(std::move(Mob));
+					continue;
 				}
-			}
-		}  // for i - AllFamilies[]
-	}  // if (Spawning enabled)
+				m_LastSpawnMonster[Family] = m_WorldTickAge;
+				cMobSpawner Spawner(Family, m_AllowedMobs);
+				if (Spawner.CanSpawnAnything())
+				{
+					m_ChunkMap.SpawnMobs(Spawner);
+					for (auto & Mob : Spawner.getSpawned())
+					{
+						SpawnedMobs.push_back(std::move(Mob));
+					}
+				}
+			}  // for i - AllFamilies[]
+		}  // if (Spawning enabled)
+	}
+
+	for (auto & Mob : SpawnedMobs)
+	{
+		SpawnMobFinalize(std::move(Mob));
+	}
 
 	ForEachEntity([=](cEntity & a_Entity)
 		{
@@ -1342,10 +1359,11 @@ void cWorld::TickQueuedTasks(void)
 			return;
 		}
 
+		const auto NowAge = std::chrono::milliseconds(m_WorldAge.load(std::memory_order_relaxed));
 		// Partition everything to be executed by returning false to move to end of list if time reached
-		auto MoveBeginIterator = std::partition(m_Tasks.begin(), m_Tasks.end(), [this](const decltype(m_Tasks)::value_type & a_Task)
+		auto MoveBeginIterator = std::partition(m_Tasks.begin(), m_Tasks.end(), [NowAge](const decltype(m_Tasks)::value_type & a_Task)
 		{
-			return a_Task.first >= m_WorldAge;
+			return a_Task.first >= NowAge;
 		});
 
 		// Cut all the due tasks from m_Tasks into Tasks:
@@ -1379,19 +1397,19 @@ void cWorld::UpdateSkyDarkness(void)
 	const auto TempTime = GetTimeOfDay();
 	if (TempTime <= TIME_SUNSET)
 	{
-		m_SkyDarkness = 0;
+		m_SkyDarkness.store(0, std::memory_order_relaxed);
 	}
 	else if (TempTime <= TIME_NIGHT_START)
 	{
-		m_SkyDarkness = static_cast<NIBBLETYPE>((TIME_NIGHT_START - TempTime) / TIME_SPAWN_DIVISOR);
+		m_SkyDarkness.store(static_cast<NIBBLETYPE>((TIME_NIGHT_START - TempTime) / TIME_SPAWN_DIVISOR), std::memory_order_relaxed);
 	}
 	else if (TempTime <= TIME_NIGHT_END)
 	{
-		m_SkyDarkness = 8;
+		m_SkyDarkness.store(8, std::memory_order_relaxed);
 	}
 	else
 	{
-		m_SkyDarkness = static_cast<NIBBLETYPE>((TIME_SUNRISE - TempTime) / TIME_SPAWN_DIVISOR);
+		m_SkyDarkness.store(static_cast<NIBBLETYPE>((TIME_SUNRISE - TempTime) / TIME_SPAWN_DIVISOR), std::memory_order_relaxed);
 	}
 }
 
@@ -2275,7 +2293,7 @@ bool cWorld::HasChunkAnyClients(int a_ChunkX, int a_ChunkZ) const
 
 void cWorld::UnloadUnusedChunks(void)
 {
-	m_LastChunkCheck = m_WorldAge;
+	m_LastChunkCheck = std::chrono::milliseconds(m_WorldAge.load(std::memory_order_relaxed));
 	m_ChunkMap.UnloadUnusedChunks();
 }
 
@@ -2759,7 +2777,7 @@ void cWorld::SaveAllChunks(void)
 {
 	if (IsSavingEnabled())
 	{
-		m_LastSave = m_WorldAge;
+		m_LastSave = std::chrono::milliseconds(m_WorldAge.load(std::memory_order_relaxed));
 		m_ChunkMap.SaveAllChunks();
 	}
 }
@@ -2789,7 +2807,7 @@ void cWorld::QueueTask(std::function<void(cWorld &)> a_Task)
 
 void cWorld::ScheduleTask(const cTickTime a_DelayTicks, std::function<void (cWorld &)> a_Task)
 {
-	const auto TargetTick = a_DelayTicks + m_WorldAge;
+	const auto TargetTick = a_DelayTicks + std::chrono::milliseconds(m_WorldAge.load(std::memory_order_relaxed));
 
 	// Insert the task into the list of scheduled tasks
 	{
@@ -3043,20 +3061,21 @@ void cWorld::TabCompleteUserName(const AString & a_Text, AStringVector & a_Resul
 
 	std::vector<pair_t> UsernamesByWeight;
 
-	cLock Lock(*this);
-	for (const auto Player : m_Players)
 	{
-		AString PlayerName = Player->HasCustomName() ? Player->GetCustomName() : Player->GetName();
-
-		AString::size_type Found = StrToLower(PlayerName).find(StrToLower(LastWord));  // Try to find last word in playername
-		if (Found == AString::npos)
+		cLock Lock(*this);
+		for (const auto Player : m_Players)
 		{
-			continue;  // No match
-		}
+			AString PlayerName = Player->HasCustomName() ? Player->GetCustomName() : Player->GetName();
 
-		UsernamesByWeight.push_back(std::make_pair(Found, PlayerName));  // Match! Store it with the position of the match as a weight
+			AString::size_type Found = StrToLower(PlayerName).find(StrToLower(LastWord));  // Try to find last word in playername
+			if (Found == AString::npos)
+			{
+				continue;  // No match
+			}
+
+			UsernamesByWeight.push_back(std::make_pair(Found, PlayerName));  // Match! Store it with the position of the match as a weight
+		}
 	}
-	Lock.Unlock();
 
 	std::sort(UsernamesByWeight.begin(), UsernamesByWeight.end());  // Sort lexicographically (by the first value, then second), so higher weights (usernames with match closer to start) come first (#1274)
 

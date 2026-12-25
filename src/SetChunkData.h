@@ -28,7 +28,7 @@ struct SetChunkData
 	cEntityList Entities;
 	cBlockEntities BlockEntities;
 
-	bool IsLightValid;
+	bool IsLightValid = false;
 
 
 	/** Recalculates the HeightMap based on BlockData contents. */

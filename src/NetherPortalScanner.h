@@ -2,6 +2,7 @@
 #pragma once
 
 #include "ChunkStay.h"
+#include <mutex>
 
 
 class cEntity;
@@ -56,6 +57,9 @@ private:
 
 	/** The world we're moving the entity to. */
 	cWorld & m_World;
+
+	/** Leaf mutex guarding m_FoundPortal and m_PortalLoc across concurrent OnChunkAvailable() callbacks. */
+	std::mutex m_FoundMutex;
 
 	/** Whether we found a portal during the loading of the chunks. */
 	bool m_FoundPortal;

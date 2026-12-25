@@ -2,6 +2,7 @@
 #pragma once
 
 #include "ChunkDef.h"
+#include "OSSupport/CriticalSection.h"
 
 class cWorld;
 
@@ -30,8 +31,11 @@ protected:
 	int m_SpawnChunkZ;
 	int m_PrepareDistance;
 
+	/** Protects m_NextIdx, m_LastReportTime, and m_LastReportChunkCount across main and lighting threads. */
+	cCriticalSection m_CS;
+
 	/** The index of the next chunk to be queued in the lighting thread. */
-	int m_NextIdx;
+	int m_NextIdx TSA_GUARDED_BY(m_CS);
 
 	/** The maximum index of the prepared chunks. Queueing stops when m_NextIdx reaches this number. */
 	int m_MaxIdx;
@@ -43,10 +47,10 @@ protected:
 	cEvent m_EvtFinished;
 
 	/** The timestamp of the last progress report emitted. */
-	std::chrono::steady_clock::time_point m_LastReportTime;
+	std::chrono::steady_clock::time_point m_LastReportTime TSA_GUARDED_BY(m_CS);
 
 	/** Number of chunks prepared when the last progress report was emitted. */
-	int m_LastReportChunkCount;
+	int m_LastReportChunkCount TSA_GUARDED_BY(m_CS);
 
 	void PreparedChunkCallback(int a_ChunkX, int a_ChunkZ);
 

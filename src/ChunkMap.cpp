@@ -152,6 +152,11 @@ bool cChunkMap::DoWithChunkAt(Vector3i a_BlockPos, cChunkCallback a_Callback)
 
 void cChunkMap::WakeUpSimulators(Vector3i a_Block)
 {
+	if (!cChunkDef::IsValidHeight(a_Block))
+	{
+		return;
+	}
+
 	cCSLock Lock(m_CSChunks);
 	const auto Position = cChunkDef::BlockToChunk(a_Block);
 	const auto Chunk = FindChunk(Position.m_ChunkX, Position.m_ChunkZ);
@@ -216,27 +221,77 @@ void cChunkMap::SetChunkData(struct SetChunkData && a_SetChunkData)
 {
 	const int ChunkX = a_SetChunkData.Chunk.m_ChunkX;
 	const int ChunkZ = a_SetChunkData.Chunk.m_ChunkZ;
+	std::vector<std::pair<cChunkStay *, bool>> Notifications;
 	{
 		cCSLock Lock(m_CSChunks);
 		const auto Chunk = FindChunk(ChunkX, ChunkZ);
 		ASSERT(Chunk != nullptr);  // Chunk cannot have unloaded since it is marked as queued
+		if (Chunk == nullptr)
+		{
+			return;
+		}
 		Chunk->SetAllData(std::move(a_SetChunkData));
 
-		// Notify relevant ChunkStays:
-		cChunkStays ToBeDisabled;
-		for (cChunkStays::iterator itr = m_ChunkStays.begin(), end = m_ChunkStays.end(); itr != end; ++itr)
+		// Record matching ChunkStays and pin them under m_CSChunks without invoking any virtual callbacks:
+		for (auto * Stay : m_ChunkStays)
 		{
-			if ((*itr)->ChunkAvailable(ChunkX, ChunkZ))
+			const auto Res = Stay->MarkChunkAvailable(ChunkX, ChunkZ);
+			if (Res != cChunkStay::eChunkAvailResult::NotMine)
 			{
-				// The chunkstay wants to be disabled, add it to a list of to-be-disabled chunkstays for later processing:
-				ToBeDisabled.push_back(*itr);
+				Stay->BeginCallback();
+				Notifications.emplace_back(Stay, Res == cChunkStay::eChunkAvailResult::AllAvailable);
 			}
-		}  // for itr - m_ChunkStays[]
+		}
+	}
 
-		// Disable (and possibly remove) the chunkstays that chose to get disabled:
-		for (cChunkStays::iterator itr = ToBeDisabled.begin(), end = ToBeDisabled.end(); itr != end; ++itr)
+	// Invoke ChunkStay callbacks and auto-disable completely outside m_CSChunks so cLuaChunkStay
+	// never nests m_CSChunks -> PluginLua::m_CS and never races with concurrent Disable() or delete this:
+	for (const auto & Entry : Notifications)
+	{
+		cChunkStay * Stay = Entry.first;
+		Stay->OnChunkAvailable(ChunkX, ChunkZ);
+		Stay->EndChunkCallback();
+		bool WantsDisable = false;
+		if (Entry.second)
 		{
-			(*itr)->Disable();
+			// Wait for all concurrent OnChunkAvailable() callbacks to complete before invoking OnAllChunksAvailable():
+			Stay->WaitForChunkCallbacks();
+			WantsDisable = Stay->OnAllChunksAvailable();
+		}
+		if (WantsDisable)
+		{
+			bool OwnedRemoval = false;
+			{
+				cCSLock Lock(m_CSChunks);
+				const auto It = std::find(m_ChunkStays.begin(), m_ChunkStays.end(), Stay);
+				if (It != m_ChunkStays.end())
+				{
+					m_ChunkStays.erase(It);
+					for (const auto & Coords : Stay->GetChunks())
+					{
+						const auto StayChunk = FindChunk(Coords.m_ChunkX, Coords.m_ChunkZ);
+						if (StayChunk != nullptr)
+						{
+							StayChunk->Stay(false);
+						}
+					}
+					Stay->DetachChunkMap();
+					OwnedRemoval = true;
+				}
+			}
+			if (OwnedRemoval)
+			{
+				Stay->EndCallbackAndWaitForOthers();
+				Stay->OnDisabled();
+			}
+			else
+			{
+				Stay->EndCallback();
+			}
+		}
+		else
+		{
+			Stay->EndCallback();
 		}
 	}
 
@@ -401,6 +456,11 @@ std::optional<int> cChunkMap::GetHeight(int a_BlockX, int a_BlockZ)
 
 void cChunkMap::FastSetBlock(Vector3i a_BlockPos, BLOCKTYPE a_BlockType, NIBBLETYPE a_BlockMeta)
 {
+	if (!cChunkDef::IsValidHeight(a_BlockPos))
+	{
+		return;
+	}
+
 	auto chunkPos = cChunkDef::BlockToChunk(a_BlockPos);
 	auto relPos = cChunkDef::AbsoluteToRelative(a_BlockPos, chunkPos);
 
@@ -499,6 +559,11 @@ NIBBLETYPE cChunkMap::GetBlockMeta(Vector3i a_BlockPos) const
 
 NIBBLETYPE cChunkMap::GetBlockSkyLight(Vector3i a_BlockPos) const
 {
+	if (!cChunkDef::IsValidHeight(a_BlockPos))
+	{
+		return 0;
+	}
+
 	auto chunkPos = cChunkDef::BlockToChunk(a_BlockPos);
 	auto relPos = cChunkDef::AbsoluteToRelative(a_BlockPos, chunkPos);
 
@@ -518,6 +583,11 @@ NIBBLETYPE cChunkMap::GetBlockSkyLight(Vector3i a_BlockPos) const
 
 NIBBLETYPE cChunkMap::GetBlockBlockLight(Vector3i a_BlockPos) const
 {
+	if (!cChunkDef::IsValidHeight(a_BlockPos))
+	{
+		return 0;
+	}
+
 	auto chunkPos = cChunkDef::BlockToChunk(a_BlockPos);
 	auto relPos = cChunkDef::AbsoluteToRelative(a_BlockPos, chunkPos);
 
@@ -537,6 +607,11 @@ NIBBLETYPE cChunkMap::GetBlockBlockLight(Vector3i a_BlockPos) const
 
 void cChunkMap::SetBlockMeta(Vector3i a_BlockPos, NIBBLETYPE a_BlockMeta)
 {
+	if (!cChunkDef::IsValidHeight(a_BlockPos))
+	{
+		return;
+	}
+
 	auto chunkPos = cChunkDef::BlockToChunk(a_BlockPos);
 	auto relPos = cChunkDef::AbsoluteToRelative(a_BlockPos, chunkPos);
 
@@ -555,6 +630,11 @@ void cChunkMap::SetBlockMeta(Vector3i a_BlockPos, NIBBLETYPE a_BlockMeta)
 
 void cChunkMap::SetBlock(Vector3i a_BlockPos, BLOCKTYPE a_BlockType, NIBBLETYPE a_BlockMeta)
 {
+	if (!cChunkDef::IsValidHeight(a_BlockPos))
+	{
+		return;
+	}
+
 	auto chunkPos = cChunkDef::BlockToChunk(a_BlockPos);
 	auto relPos = cChunkDef::AbsoluteToRelative(a_BlockPos, chunkPos);
 
@@ -603,6 +683,11 @@ bool cChunkMap::GetBlockTypeMeta(Vector3i a_BlockPos, BLOCKTYPE & a_BlockType, N
 
 bool cChunkMap::GetBlockInfo(Vector3i a_BlockPos, BLOCKTYPE & a_BlockType, NIBBLETYPE & a_Meta, NIBBLETYPE & a_SkyLight, NIBBLETYPE & a_BlockLight) const
 {
+	if (!cChunkDef::IsValidHeight(a_BlockPos))
+	{
+		return false;
+	}
+
 	auto chunkPos = cChunkDef::BlockToChunk(a_BlockPos);
 	auto relPos = cChunkDef::AbsoluteToRelative(a_BlockPos, chunkPos);
 
@@ -632,6 +717,10 @@ void cChunkMap::ReplaceTreeBlocks(const sSetBlockVector & a_Blocks)
 			continue;
 		}
 		Vector3i relPos(itr->m_RelX, itr->m_RelY, itr->m_RelZ);
+		if (!cChunkDef::IsValidHeight(relPos))
+		{
+			continue;
+		}
 		switch (Chunk->GetBlock(relPos))
 		{
 			CASE_TREE_OVERWRITTEN_BLOCKS:
@@ -763,6 +852,11 @@ bool cChunkMap::GetBlocks(sSetBlockVector & a_Blocks, bool a_ContinueOnFailure)
 
 bool cChunkMap::DigBlock(Vector3i a_BlockPos)
 {
+	if (!cChunkDef::IsValidHeight(a_BlockPos))
+	{
+		return false;
+	}
+
 	auto chunkCoords = cChunkDef::BlockToChunk(a_BlockPos);
 	auto relPos = cChunkDef::AbsoluteToRelative(a_BlockPos, chunkCoords);
 
@@ -785,6 +879,11 @@ bool cChunkMap::DigBlock(Vector3i a_BlockPos)
 
 cItems cChunkMap::PickupsFromBlock(Vector3i a_BlockPos, const cEntity * a_Digger, const cItem * a_Tool)
 {
+	if (!cChunkDef::IsValidHeight(a_BlockPos))
+	{
+		return {};
+	}
+
 	auto chunkCoords = cChunkDef::BlockToChunk(a_BlockPos);
 	auto relPos = cChunkDef::AbsoluteToRelative(a_BlockPos, chunkCoords);
 
@@ -803,6 +902,11 @@ cItems cChunkMap::PickupsFromBlock(Vector3i a_BlockPos, const cEntity * a_Digger
 
 void cChunkMap::SendBlockTo(int a_X, int a_Y, int a_Z, const cPlayer & a_Player)
 {
+	if (!cChunkDef::IsValidHeight({ a_X, a_Y, a_Z }))
+	{
+		return;
+	}
+
 	int ChunkX, ChunkZ;
 	cChunkDef::AbsoluteToRelative(a_X, a_Y, a_Z, ChunkX, ChunkZ);
 
@@ -884,6 +988,10 @@ void cChunkMap::RemoveChunkClient(int a_ChunkX, int a_ChunkZ, cClientHandle * a_
 	cCSLock Lock(m_CSChunks);
 	const auto Chunk = FindChunk(a_ChunkX, a_ChunkZ);
 	ASSERT(Chunk != nullptr);
+	if (Chunk == nullptr)
+	{
+		return;
+	}
 	Chunk->RemoveClient(a_Client);
 }
 
@@ -924,6 +1032,8 @@ void cChunkMap::AddEntity(OwnedEntity a_Entity)
 	ASSERT(!EntityPtr->IsTicking());
 	EntityPtr->SetIsTicking(true);
 
+	// Release m_CSChunks before invoking plugin Lua hooks to prevent AB-BA deadlocks with PluginLua::m_CS:
+	Lock.Unlock();
 	cPluginManager::Get()->CallHookSpawnedEntity(*m_World, *EntityPtr);
 }
 
@@ -1130,6 +1240,10 @@ void cChunkMap::ChunkLoadFailed(int a_ChunkX, int a_ChunkZ)
 	cCSLock Lock(m_CSChunks);
 	const auto Chunk = FindChunk(a_ChunkX, a_ChunkZ);
 	ASSERT(Chunk != nullptr);  // Chunk cannot have unloaded since it is marked as queued
+	if (Chunk == nullptr)
+	{
+		return;
+	}
 	Chunk->MarkLoadFailed();
 }
 
@@ -1271,6 +1385,11 @@ void cChunkMap::GetChunkStats(int & a_NumChunksValid, int & a_NumChunksDirty) co
 
 int cChunkMap::GrowPlantAt(Vector3i a_BlockPos, int a_NumStages)
 {
+	if (!cChunkDef::IsValidHeight(a_BlockPos))
+	{
+		return 0;
+	}
+
 	auto chunkPos = cChunkDef::BlockToChunk(a_BlockPos);
 	auto relPos = cChunkDef::AbsoluteToRelative(a_BlockPos, chunkPos);
 	cCSLock lock(m_CSChunks);
@@ -1288,6 +1407,11 @@ int cChunkMap::GrowPlantAt(Vector3i a_BlockPos, int a_NumStages)
 
 void cChunkMap::SetNextBlockToTick(const Vector3i a_BlockPos)
 {
+	if (!cChunkDef::IsValidHeight(a_BlockPos))
+	{
+		return;
+	}
+
 	auto ChunkPos = cChunkDef::BlockToChunk(a_BlockPos);
 	auto RelPos = cChunkDef::AbsoluteToRelative(a_BlockPos, ChunkPos);
 
@@ -1365,6 +1489,11 @@ void cChunkMap::Tick(std::chrono::milliseconds a_Dt)
 
 void cChunkMap::TickBlock(const Vector3i a_BlockPos)
 {
+	if (!cChunkDef::IsValidHeight(a_BlockPos))
+	{
+		return;
+	}
+
 	auto ChunkPos = cChunkDef::BlockToChunk(a_BlockPos);
 	auto RelPos = cChunkDef::AbsoluteToRelative(a_BlockPos, ChunkPos);
 	cCSLock Lock(m_CSChunks);
@@ -1382,26 +1511,42 @@ void cChunkMap::TickBlock(const Vector3i a_BlockPos)
 
 void cChunkMap::UnloadUnusedChunks(void)
 {
-	cCSLock Lock(m_CSChunks);
-	for (auto itr = m_Chunks.begin(); itr != m_Chunks.end();)
+	// Snapshot candidate coordinates under m_CSChunks so Lua hooks never run while holding m_CSChunks
+	// (prevents both AB-BA deadlock with PluginLua::m_CS and m_Chunks iterator invalidation on rehash):
+	std::vector<cChunkCoords> Candidates;
 	{
-		if (
-			itr->second.CanUnload() &&  // Can unload
-			!cPluginManager::Get()->CallHookChunkUnloading(*GetWorld(), itr->first.m_ChunkX, itr->first.m_ChunkZ)  // Plugins agree
-		)
+		cCSLock Lock(m_CSChunks);
+		for (const auto & Pair : m_Chunks)
 		{
-			// First notify plugins:
-			cPluginManager::Get()->CallHookChunkUnloaded(*m_World, itr->first.m_ChunkX, itr->first.m_ChunkZ);
-
-			// Notify entities within the chunk, while everything's still valid:
-			itr->second.OnUnload();
-
-			// Kill the chunk:
-			itr = m_Chunks.erase(itr);
+			if (Pair.second.CanUnload())
+			{
+				Candidates.push_back(Pair.first);
+			}
 		}
-		else
+	}
+
+	for (const auto & Coords : Candidates)
+	{
+		if (cPluginManager::Get()->CallHookChunkUnloading(*GetWorld(), Coords.m_ChunkX, Coords.m_ChunkZ))
 		{
-			++itr;
+			continue;  // Plugin vetoed unloading
+		}
+
+		bool DidUnload = false;
+		{
+			cCSLock Lock(m_CSChunks);
+			auto itr = m_Chunks.find(Coords);
+			if ((itr != m_Chunks.end()) && itr->second.CanUnload())
+			{
+				// Notify entities within the chunk while still valid, then erase:
+				itr->second.OnUnload();
+				m_Chunks.erase(itr);
+				DidUnload = true;
+			}
+		}
+		if (DidUnload)
+		{
+			cPluginManager::Get()->CallHookChunkUnloaded(*m_World, Coords.m_ChunkX, Coords.m_ChunkZ);
 		}
 	}
 }
@@ -1493,28 +1638,92 @@ void cChunkMap::UntrackInDeadlockDetect(cDeadlockDetect & a_DeadlockDetect)
 
 void cChunkMap::AddChunkStay(cChunkStay & a_ChunkStay)
 {
-	cCSLock Lock(m_CSChunks);
-
-	// Add it to the list:
-	ASSERT(std::find(m_ChunkStays.begin(), m_ChunkStays.end(), &a_ChunkStay) == m_ChunkStays.end());  // Has not yet been added
-	m_ChunkStays.push_back(&a_ChunkStay);
-
-	// Schedule all chunks to be loaded / generated, and mark each as locked:
-	const cChunkCoordsVector & WantedChunks = a_ChunkStay.GetChunks();
-	for (cChunkCoordsVector::const_iterator itr = WantedChunks.begin(); itr != WantedChunks.end(); ++itr)
+	cChunkCoordsVector AvailableCoords;
+	bool AllAvailable = false;
 	{
-		auto & Chunk = GetChunk(itr->m_ChunkX, itr->m_ChunkZ);
-		Chunk.Stay(true);
-		if (Chunk.IsValid())
+		cCSLock Lock(m_CSChunks);
+
+		// Add it to the list:
+		ASSERT(std::find(m_ChunkStays.begin(), m_ChunkStays.end(), &a_ChunkStay) == m_ChunkStays.end());  // Has not yet been added
+		m_ChunkStays.push_back(&a_ChunkStay);
+
+		// Schedule ALL chunks to be loaded / generated and mark EVERY one as stayed so DelChunkStay stays balanced:
+		const cChunkCoordsVector & WantedChunks = a_ChunkStay.GetChunks();
+		for (const auto & Coords : WantedChunks)
 		{
-			if (a_ChunkStay.ChunkAvailable(itr->m_ChunkX, itr->m_ChunkZ))
+			auto & Chunk = GetChunk(Coords.m_ChunkX, Coords.m_ChunkZ);
+			Chunk.Stay(true);
+			if (Chunk.IsValid())
 			{
-				// The chunkstay wants to be deactivated, disable it and bail out:
-				a_ChunkStay.Disable();
-				return;
+				const auto Res = a_ChunkStay.MarkChunkAvailable(Coords.m_ChunkX, Coords.m_ChunkZ);
+				if (Res != cChunkStay::eChunkAvailResult::NotMine)
+				{
+					AvailableCoords.push_back(Coords);
+					if (Res == cChunkStay::eChunkAvailResult::AllAvailable)
+					{
+						AllAvailable = true;
+					}
+				}
 			}
 		}
-	}  // for itr - WantedChunks[]
+		if (!AvailableCoords.empty())
+		{
+			a_ChunkStay.BeginCallback();
+		}
+	}
+
+	if (AvailableCoords.empty())
+	{
+		return;
+	}
+
+	// Deliver callbacks outside m_CSChunks so cLuaChunkStay never nests m_CSChunks -> PluginLua::m_CS:
+	for (const auto & Coords : AvailableCoords)
+	{
+		a_ChunkStay.OnChunkAvailable(Coords.m_ChunkX, Coords.m_ChunkZ);
+	}
+	a_ChunkStay.EndChunkCallback();
+	bool WantsDisable = false;
+	if (AllAvailable)
+	{
+		a_ChunkStay.WaitForChunkCallbacks();
+		WantsDisable = a_ChunkStay.OnAllChunksAvailable();
+	}
+	if (WantsDisable)
+	{
+		bool OwnedRemoval = false;
+		{
+			cCSLock Lock(m_CSChunks);
+			const auto It = std::find(m_ChunkStays.begin(), m_ChunkStays.end(), &a_ChunkStay);
+			if (It != m_ChunkStays.end())
+			{
+				m_ChunkStays.erase(It);
+				for (const auto & Coords : a_ChunkStay.GetChunks())
+				{
+					const auto StayChunk = FindChunk(Coords.m_ChunkX, Coords.m_ChunkZ);
+					if (StayChunk != nullptr)
+					{
+						StayChunk->Stay(false);
+					}
+				}
+				a_ChunkStay.DetachChunkMap();
+				OwnedRemoval = true;
+			}
+		}
+		if (OwnedRemoval)
+		{
+			a_ChunkStay.EndCallbackAndWaitForOthers();
+			a_ChunkStay.OnDisabled();
+		}
+		else
+		{
+			a_ChunkStay.EndCallback();
+		}
+	}
+	else
+	{
+		a_ChunkStay.EndCallback();
+	}
 }
 
 
@@ -1524,33 +1733,38 @@ void cChunkMap::AddChunkStay(cChunkStay & a_ChunkStay)
 /** Removes the specified cChunkStay descendant from the internal list of ChunkStays. */
 void cChunkMap::DelChunkStay(cChunkStay & a_ChunkStay)
 {
-	cCSLock Lock(m_CSChunks);
-
-	// Remove from the list of active chunkstays:
 	bool HasFound = false;
-	for (cChunkStays::iterator itr = m_ChunkStays.begin(), end = m_ChunkStays.end(); itr != end; ++itr)
 	{
-		if (*itr == &a_ChunkStay)
+		cCSLock Lock(m_CSChunks);
+
+		// Remove from the list of active chunkstays:
+		const auto It = std::find(m_ChunkStays.begin(), m_ChunkStays.end(), &a_ChunkStay);
+		if (It != m_ChunkStays.end())
 		{
-			m_ChunkStays.erase(itr);
+			m_ChunkStays.erase(It);
 			HasFound = true;
-			break;
+
+			// Unmark all contained chunks:
+			for (const auto & Coords : a_ChunkStay.GetChunks())
+			{
+				const auto Chunk = FindChunk(Coords.m_ChunkX, Coords.m_ChunkZ);
+				ASSERT(Chunk != nullptr);  // Stayed chunks cannot unload
+				if (Chunk != nullptr)
+				{
+					Chunk->Stay(false);
+				}
+			}
 		}
-	}  // for itr - m_ChunkStays[]
+	}
 
 	if (!HasFound)
 	{
-		ASSERT(!"Removing a cChunkStay that hasn't been added!");
+		// Already removed by concurrent auto-disable; do not double-notify OnDisabled()
 		return;
 	}
 
-	// Unmark all contained chunks:
-	const cChunkCoordsVector & Chunks = a_ChunkStay.GetChunks();
-	for (cChunkCoordsVector::const_iterator itr = Chunks.begin(), end = Chunks.end(); itr != end; ++itr)
-	{
-		const auto Chunk = FindChunk(itr->m_ChunkX, itr->m_ChunkZ);
-		ASSERT(Chunk != nullptr);  // Stayed chunks cannot unload
-		Chunk->Stay(false);
-	}  // for itr - Chunks[]
+	// Wait for any in-flight OnChunkAvailable or OnAllChunksAvailable callbacks to finish,
+	// then notify OnDisabled() outside m_CSChunks:
+	a_ChunkStay.WaitForActiveCallbacks();
 	a_ChunkStay.OnDisabled();
 }

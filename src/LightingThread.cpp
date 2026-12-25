@@ -122,20 +122,16 @@ cLightingThread::~cLightingThread()
 
 void cLightingThread::Stop(void)
 {
+	cChunkStays ToDisable;
 	{
 		cCSLock Lock(m_CS);
-		for (cChunkStays::iterator itr = m_PendingQueue.begin(), end = m_PendingQueue.end(); itr != end; ++itr)
-		{
-			(*itr)->Disable();
-			delete *itr;
-		}
-		m_PendingQueue.clear();
-		for (cChunkStays::iterator itr = m_Queue.begin(), end = m_Queue.end(); itr != end; ++itr)
-		{
-			(*itr)->Disable();
-			delete *itr;
-		}
-		m_Queue.clear();
+		ToDisable.splice(ToDisable.end(), m_PendingQueue);
+		ToDisable.splice(ToDisable.end(), m_Queue);
+	}
+	for (auto * Stay : ToDisable)
+	{
+		Stay->Disable();
+		delete Stay;
 	}
 	m_ShouldTerminate = true;
 	m_evtItemAdded.Set();
@@ -168,8 +164,9 @@ void cLightingThread::WaitForQueueEmpty(void)
 	cCSLock Lock(m_CS);
 	while (!m_ShouldTerminate && (!m_Queue.empty() || !m_PendingQueue.empty()))
 	{
-		cCSUnlock Unlock(Lock);
+		Lock.Unlock();
 		m_evtQueueEmpty.Wait();
+		Lock.Lock();
 	}
 }
 
@@ -195,7 +192,7 @@ void cLightingThread::Execute(void)
 			cCSLock Lock(m_CS);
 			if (m_Queue.empty())
 			{
-				cCSUnlock Unlock(Lock);
+				Lock.Unlock();
 				m_evtItemAdded.Wait();
 			}
 		}
@@ -574,7 +571,13 @@ void cLightingThread::QueueChunkStay(cLightingChunkStay & a_ChunkStay)
 	// Move the ChunkStay from the Pending queue to the lighting queue.
 	{
 		cCSLock Lock(m_CS);
-		m_PendingQueue.remove(&a_ChunkStay);
+		const auto It = std::find(m_PendingQueue.begin(), m_PendingQueue.end(), &a_ChunkStay);
+		if (It == m_PendingQueue.end())
+		{
+			// Stop() already removed this ChunkStay for teardown:
+			return;
+		}
+		m_PendingQueue.erase(It);
 		m_Queue.push_back(&a_ChunkStay);
 	}
 	m_evtItemAdded.Set();

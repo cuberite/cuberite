@@ -886,7 +886,7 @@ public:
 	void TabCompleteUserName(const AString & a_Text, AStringVector & a_Results);
 
 	/** Get the current darkness level based on the time */
-	NIBBLETYPE GetSkyDarkness() { return m_SkyDarkness; }
+	NIBBLETYPE GetSkyDarkness() { return m_SkyDarkness.load(std::memory_order_relaxed); }
 
 	/** Increments (a_AlwaysTicked == true) or decrements (false) the m_AlwaysTicked counter for the specified chunk.
 	If the m_AlwaysTicked counter is greater than zero, the chunk is ticked in the tick-thread regardless of
@@ -982,15 +982,15 @@ private:
 
 	bool   m_IsDaylightCycleEnabled;
 
-	/** The age of the world.
+	/** The age of the world, in milliseconds.
 	Monotonic, always increasing each game tick, persistent across server restart.
-	We need sub-tick precision here, that's why we store the time in milliseconds and calculate ticks off of it. */
-	std::chrono::milliseconds m_WorldAge;
+	Atomic so DeadlockDetect, WorldStorage, and ScheduleTask can read safely from other threads. */
+	std::atomic<std::chrono::milliseconds::rep> m_WorldAge;
 
-	/** The fully controllable age of the world.
+	/** The fully controllable age of the world, in milliseconds.
 	A value used to calculate the current day, and time of day. Settable by plugins and players, and persistent.
-	We need sub-tick precision here, that's why we store the time in milliseconds and calculate ticks off of it. */
-	std::chrono::milliseconds m_WorldDate;
+	Atomic so SetTimeOfDay, GetTimeOfDay, and GetWorldDate are race-free across threads. */
+	std::atomic<std::chrono::milliseconds::rep> m_WorldDate;
 
 	/** The time since this world began, in ticks.
 	Monotonic, but does not persist across restarts.
@@ -1001,7 +1001,7 @@ private:
 	std::chrono::milliseconds m_LastSave;  // The last WorldAge in which save-all was triggerred.
 	std::map<cMonster::eFamily, cTickTimeLong> m_LastSpawnMonster;  // The last WorldAge (in ticks) in which a monster was spawned (for each megatype of monster)  // MG TODO : find a way to optimize without creating unmaintenability (if mob IDs are becoming unrowed)
 
-	NIBBLETYPE m_SkyDarkness;
+	std::atomic<NIBBLETYPE> m_SkyDarkness;
 
 	eGameMode m_GameMode;
 	bool m_bEnabledPVP;
@@ -1096,19 +1096,19 @@ private:
 	cCriticalSection m_CSTasks;
 
 	/** Tasks that have been queued onto the tick thread, possibly to be executed at target tick in the future; guarded by m_CSTasks */
-	std::vector<std::pair<std::chrono::milliseconds, std::function<void(cWorld &)>>> m_Tasks;
+	std::vector<std::pair<std::chrono::milliseconds, std::function<void(cWorld &)>>> m_Tasks TSA_GUARDED_BY(m_CSTasks);
 
 	/** Guards m_EntitiesToAdd */
 	cCriticalSection m_CSEntitiesToAdd;
 
 	/** List of entities that are scheduled for adding, waiting for the Tick thread to add them. */
-	std::vector<std::pair<OwnedEntity, cWorld *>> m_EntitiesToAdd;
+	std::vector<std::pair<OwnedEntity, cWorld *>> m_EntitiesToAdd TSA_GUARDED_BY(m_CSEntitiesToAdd);
 
 	/** CS protecting m_SetChunkDataQueue. */
 	cCriticalSection m_CSSetChunkDataQueue;
 
 	/** Queue for the chunk data to be set into m_ChunkMap by the tick thread. Protected by m_CSSetChunkDataQueue */
-	std::vector<SetChunkData> m_SetChunkDataQueue;
+	std::vector<SetChunkData> m_SetChunkDataQueue TSA_GUARDED_BY(m_CSSetChunkDataQueue);
 
 	void Tick(std::chrono::milliseconds a_Dt, std::chrono::milliseconds a_LastTickDurationMSec);
 
