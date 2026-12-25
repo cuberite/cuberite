@@ -26,11 +26,25 @@ add_executable(StressEvent-exe StressEvent.cpp)
 target_link_libraries(StressEvent-exe OSSupport fmt::fmt Threads::Threads)
 add_test(NAME StressEvent-test COMMAND StressEvent-exe)
 
+# LockdepTest: Verify opt-in runtime lock-order cycle detector in cCriticalSection:
+add_executable(LockdepTest-exe
+	LockdepTest.cpp
+	${PROJECT_SOURCE_DIR}/src/OSSupport/CriticalSection.cpp
+	${PROJECT_SOURCE_DIR}/src/StringUtils.cpp
+)
+target_compile_definitions(LockdepTest-exe PRIVATE CUBERITE_ENABLE_LOCKDEP=1)
+target_link_libraries(LockdepTest-exe fmt::fmt Threads::Threads)
+if (WIN32)
+	target_link_libraries(LockdepTest-exe ws2_32)
+endif()
+add_test(NAME LockdepTest-test COMMAND LockdepTest-exe)
+
 
 
 # Put all the tests into a solution folder (MSVC):
 set_target_properties(
 	StressEvent-exe
+	LockdepTest-exe
 	PROPERTIES FOLDER Tests/OSSupport
 )
 set_target_properties(

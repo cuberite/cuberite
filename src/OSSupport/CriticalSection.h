@@ -32,6 +32,7 @@ public:
 	void Unlock(void) TSA_RELEASE();
 
 	cCriticalSection(void);
+	~cCriticalSection(void);
 
 	/** Returns true if the CS is currently locked.
 	Note that since it relies on the m_RecursionCount value, it is inherently thread-unsafe, prone to false positives.
@@ -87,3 +88,15 @@ private:
 
 
 
+#ifdef CUBERITE_ENABLE_LOCKDEP
+namespace Lockdep
+{
+	using ViolationCallback = void (*)(const cCriticalSection * a_Held, const cCriticalSection * a_Acquiring);
+
+	/** Installs a custom callback invoked when a lock-order cycle is detected (nullptr restores default abort). */
+	void SetViolationCallback(ViolationCallback a_Callback);
+
+	/** Clears all recorded lock-order edges (intended for unit tests). */
+	void ResetGraph(void);
+}
+#endif
