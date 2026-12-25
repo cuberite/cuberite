@@ -1,0 +1,12 @@
+{
+  "name": "cuberite-protocol-compat",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "PrismarineJS (node-minecraft-protocol + prismarine-chunk + minecraft-data) E2E protocol compatibility suite for Cuberite (1.8.9 - 1.14.4)",
+  "dependencies": {
+    "minecraft-data": "^3.74.0",
+    "minecraft-protocol": "^1.50.0",
+    "prismarine-chunk": "^1.34.0"
+  }
+}

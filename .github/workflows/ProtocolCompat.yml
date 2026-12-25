@@ -1,0 +1,125 @@
+name: Minecraft Protocol Compatibility (1.8.9 - 1.14.4)
+
+on:
+  push:
+    tags-ignore:
+      - release-*
+    branches:
+      - '**'
+    paths:
+      - 'src/Protocol/**'
+      - 'src/ClientHandle.*'
+      - 'src/ByteBuffer.*'
+      - 'src/ChunkData.*'
+      - 'src/FormalKernels.h'
+      - 'tests/Protocol/**'
+      - 'tests/ProtocolCompat/**'
+      - '.github/workflows/ProtocolCompat.yml'
+  pull_request:
+    branches:
+      - '**'
+    paths:
+      - 'src/Protocol/**'
+      - 'src/ClientHandle.*'
+      - 'src/ByteBuffer.*'
+      - 'src/ChunkData.*'
+      - 'src/FormalKernels.h'
+      - 'tests/Protocol/**'
+      - 'tests/ProtocolCompat/**'
+      - '.github/workflows/ProtocolCompat.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  protocol-compat:
+    name: Multi-Version Live Protocol Compat (ASan+UBSan, 1.8.9 - 1.14.4)
+    timeout-minutes: 45
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: 'recursive'
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install build dependencies
+        run: sudo apt-get update && sudo apt-get install -y ninja-build clang lld llvm
+
+      - name: Build ASan + UBSan Cuberite Server & ProtocolSoundness-exe
+        run: |
+          cmake -B build-proto -G Ninja \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld -fsanitize=address,undefined" \
+            -DWHOLE_PROGRAM_OPTIMISATION=OFF \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
+            -DSELF_TEST=Yes
+          ninja -C build-proto Cuberite ProtocolSoundness-exe
+
+      - name: Run ProtocolSoundness-test under ASan + UBSan
+        run: |
+          ASAN_OPTIONS="detect_leaks=0:halt_on_error=1" \
+          UBSAN_OPTIONS="print_stacktrace=1:halt_on_error=1" \
+            ctest --test-dir build-proto --output-on-failure -R ProtocolSoundness
+
+      - name: Run Python live multi-version protocol compatibility suite
+        run: python3 tests/ProtocolCompat/run_protocol_compat.py --binary build-proto/Server/Cuberite
+
+      - name: Install PrismarineJS compatibility suite & run against live server
+        run: |
+          npm --prefix tests/ProtocolCompat install --no-audit --no-fund
+          python3 - <<'PY'
+          import os, shutil, socket, subprocess, sys, tempfile, time
+          from pathlib import Path
+
+          with socket.socket() as s:
+              s.bind(("127.0.0.1", 0))
+              port = s.getsockname()[1]
+
+          work = Path(tempfile.mkdtemp(prefix="cuberite_nmp_"))
+          repo = Path.cwd()
+          for item in ("items.ini", "monsters.ini", "crafting.txt", "furnace.txt", "brewing.txt", "Protocol", "Prefabs"):
+              p = repo / "Server" / item
+              if p.exists():
+                  os.symlink(p, work / item)
+          (work / "Plugins").mkdir()
+          (work / "settings.ini").write_text(
+              f"[Server]\nPorts={port}\nDescription=PrismarineCompat\nMaxPlayers=32\n"
+              f"[Authentication]\nAuthenticate=0\n[Worlds]\nDefaultWorld=world\n[WorldPaths]\nworld=world\n"
+          )
+          (work / "webadmin.ini").write_text("[WebAdmin]\nEnabled=0\n")
+
+          env = os.environ.copy()
+          env["ASAN_OPTIONS"] = "detect_leaks=0:halt_on_error=1"
+          env["UBSAN_OPTIONS"] = "print_stacktrace=1:halt_on_error=1"
+          proc = subprocess.Popen(
+              [str(repo / "build-proto/Server/Cuberite"), "--no-output-buffering"],
+              cwd=str(work), stdin=subprocess.PIPE, env=env
+          )
+          try:
+              deadline = time.monotonic() + 25.0
+              while time.monotonic() < deadline:
+                  try:
+                      with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+                          break
+                  except OSError:
+                      time.sleep(0.2)
+              rc = subprocess.call(["node", str(repo / "tests/ProtocolCompat/node_compat.mjs"), "--port", str(port)])
+              proc.stdin.write(b"stop\n")
+              proc.stdin.flush()
+              srv_rc = proc.wait(timeout=15)
+              sys.exit(rc if rc != 0 else srv_rc)
+          finally:
+              if proc.poll() is None:
+                  proc.kill()
+              shutil.rmtree(work, ignore_errors=True)
+          PY

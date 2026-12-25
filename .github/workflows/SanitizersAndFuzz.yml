@@ -50,7 +50,7 @@ jobs:
             CompositeChat-exe FastRandom-exe \
             BasicGeneratorTest LoadablePieces PieceRotation PieceGeneratorBFSTree \
             HTTPMessageParser_file-exe HTTPRegressionTest-exe LuaThreadStress Google-exe EnumInterfaces-exe \
-            StressEvent-exe SchematicFileSerializer-exe UUIDTest
+            StressEvent-exe LockdepTest-exe ProtocolSoundness-exe SchematicFileSerializer-exe UUIDTest
 
       - name: Run unit tests under ASan + UBSan
         run: |
@@ -60,7 +60,7 @@ jobs:
             ctest --test-dir build-san --output-on-failure -E 'UrlClient-test|Google-test'
 
   fuzz-build-and-smoke:
-    name: Build & Smoke-Test All 24 Fuzz Targets
+    name: Build & Smoke-Test All 27 Fuzz Targets
     timeout-minutes: 45
     runs-on: ubuntu-latest
 
@@ -83,7 +83,7 @@ jobs:
             -DBUILD_FUZZERS=ON \
             -DCMAKE_POLICY_VERSION_MINIMUM=3.5
 
-      - name: Build all 24 fuzz targets
+      - name: Build all 27 fuzz targets
         env:
           ASAN_OPTIONS: detect_leaks=0
         run: |
@@ -95,7 +95,8 @@ jobs:
             FuzzRecipesAndGeometry FuzzChunkSerializerAndStats \
             FuzzSslHTTPServerConnection FuzzLuaBindings FuzzUrlClient \
             FuzzGeneratingAndPrefabs FuzzCubesetAndGenerators \
-            FuzzRoundTrip FuzzInventoryConservation
+            FuzzRoundTrip FuzzInventoryConservation \
+            FuzzHTTPDiff FuzzProtocolDifferential FuzzChunkAndPaletteDiff
 
       - name: Smoke-test fuzz targets (2s each)
         run: |
@@ -110,7 +111,8 @@ jobs:
             FuzzRecipesAndGeometry FuzzChunkSerializerAndStats \
             FuzzSslHTTPServerConnection FuzzLuaBindings FuzzUrlClient \
             FuzzGeneratingAndPrefabs FuzzCubesetAndGenerators \
-            FuzzRoundTrip FuzzInventoryConservation; do
+            FuzzRoundTrip FuzzInventoryConservation \
+            FuzzHTTPDiff FuzzProtocolDifferential FuzzChunkAndPaletteDiff; do
             echo "=== Smoke-testing $t ==="
             log="/tmp/fuzz-smoke/${t}.log"
             if ! ASAN_OPTIONS=quarantine_size_mb=64:detect_leaks=0 \

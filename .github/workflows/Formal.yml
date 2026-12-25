@@ -1,0 +1,68 @@
+name: Formal Verification (TLA+ & ESBMC)
+
+on:
+  push:
+    tags-ignore:
+      - release-*
+    branches:
+      - '**'
+    paths:
+      - 'formal/**'
+      - 'src/FormalKernels.h'
+      - 'src/Protocol/**'
+      - 'src/OSSupport/**'
+      - 'src/HTTP/**'
+      - 'src/ClientHandle.*'
+      - 'src/ChunkMap.*'
+      - 'src/BlockArea.cpp'
+      - 'src/ByteBuffer.cpp'
+      - 'src/WorldStorage/FastNBT.cpp'
+      - 'src/WorldStorage/WSSAnvil.cpp'
+      - '.github/workflows/Formal.yml'
+  pull_request:
+    branches:
+      - '**'
+    paths:
+      - 'formal/**'
+      - 'src/FormalKernels.h'
+      - 'src/Protocol/**'
+      - 'src/OSSupport/**'
+      - 'src/HTTP/**'
+      - 'src/ClientHandle.*'
+      - 'src/ChunkMap.*'
+      - 'src/BlockArea.cpp'
+      - 'src/ByteBuffer.cpp'
+      - 'src/WorldStorage/FastNBT.cpp'
+      - 'src/WorldStorage/WSSAnvil.cpp'
+      - '.github/workflows/Formal.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  formal-verification:
+    name: TLA+ (TLC) & ESBMC Bounded Model Checking
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install Java 21, TLA+ (tla2tools.jar), and ESBMC
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends openjdk-21-jre-headless curl unzip
+          sudo mkdir -p /opt/tla /opt/esbmc
+          sudo curl -fsSL "https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar" -o /opt/tla/tla2tools.jar
+          curl -fsSL "https://github.com/esbmc/esbmc/releases/download/v8.9/esbmc-linux.zip" -o /tmp/esbmc-linux.zip
+          sudo unzip -q /tmp/esbmc-linux.zip -d /opt/esbmc
+          rm -f /tmp/esbmc-linux.zip
+          ESBMC_BIN="$(find /opt/esbmc -name esbmc -type f | head -n 1)"
+          sudo chmod +x "${ESBMC_BIN}"
+          sudo ln -sf "${ESBMC_BIN}" /usr/local/bin/esbmc
+          esbmc --version
+
+      - name: Run TLA+ models (buggy counterexamples + fixed proofs) and ESBMC harnesses
+        run: ./formal/run_formal.sh
