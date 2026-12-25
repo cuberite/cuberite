@@ -665,9 +665,11 @@ namespace ItemSlotAdapters
 		int32_t GetMaxStack(void) const
 		{
 			const cItem * Ptr = m_Area->GetSlot(m_SlotNum, *m_Player);
-			return ((Ptr == nullptr) || Ptr->IsEmpty())
-				? ItemTransferKernels::MAX_VANILLA_STACK_SIZE
-				: static_cast<int32_t>(Ptr->GetMaxStackSize());
+			if ((Ptr == nullptr) || Ptr->IsEmpty())
+			{
+				return ItemTransferKernels::MAX_VANILLA_STACK_SIZE;
+			}
+			return static_cast<int32_t>(Ptr->GetMaxStackSize());
 		}
 
 		template <typename OtherSlotT>

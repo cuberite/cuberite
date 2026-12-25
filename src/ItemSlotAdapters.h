@@ -201,9 +201,11 @@ namespace ItemSlotAdapters
 
 		int32_t GetMaxStack(void) const
 		{
-			return IsEmpty()
-				? ItemTransferKernels::MAX_VANILLA_STACK_SIZE
-				: static_cast<int32_t>(m_Grid.GetSlot(m_SlotNum).GetMaxStackSize());
+			if (IsEmpty())
+			{
+				return ItemTransferKernels::MAX_VANILLA_STACK_SIZE;
+			}
+			return static_cast<int32_t>(m_Grid.GetSlot(m_SlotNum).GetMaxStackSize());
 		}
 
 		template <typename OtherSlotT>

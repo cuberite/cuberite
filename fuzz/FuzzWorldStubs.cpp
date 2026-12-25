@@ -92,6 +92,7 @@ cBlockEntity::cBlockEntity(const BLOCKTYPE a_BlockType, const NIBBLETYPE a_Block
 }
 
 cItems cBlockEntity::ConvertToPickups() const { return {}; }
+cItems cBlockEntity::DrainToPickups(void) { return ConvertToPickups(); }
 void cBlockEntity::CopyFrom(const cBlockEntity &) {}
 void cBlockEntity::Destroy() {}
 void cBlockEntity::OnAddToWorld(cWorld &, cChunk &) {}

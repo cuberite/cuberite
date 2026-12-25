@@ -49,7 +49,7 @@ jobs:
             creatable-exe coordinates-exe copies-exe arraystocoords-exe \
             CompositeChat-exe FastRandom-exe \
             BasicGeneratorTest LoadablePieces PieceRotation PieceGeneratorBFSTree \
-            HTTPMessageParser_file-exe HTTPRegressionTest-exe LuaThreadStress Google-exe EnumInterfaces-exe \
+            HTTPMessageParser_file-exe HTTPRegressionTest-exe ItemConservationTest-exe LuaThreadStress Google-exe EnumInterfaces-exe \
             StressEvent-exe LockdepTest-exe ProtocolSoundness-exe SchematicFileSerializer-exe UUIDTest
 
       - name: Run unit tests under ASan + UBSan

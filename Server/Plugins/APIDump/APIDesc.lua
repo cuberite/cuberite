@@ -7507,6 +7507,151 @@ local Item5 = cItem(E_ITEM_DIAMOND_CHESTPLATE, 1, 0, "thorns=1;unbreaking=3");
 				},
 			},
 		},
+		cItemView =
+		{
+			Desc = [[
+				Strictly read-only, non-depositable snapshot of an item stack. Used for safe inspection of
+				items stored in {{cItemGrid}}, {{cPickup}}, {{cPlayer}} cursor, {{cItemFrame}}, and
+				{{cFlowerPotEntity}} without exposing a mutable or copyable container reference.
+			]],
+			Functions =
+			{
+				constructor =
+				{
+					Returns =
+					{
+						{
+							Type = "cItemView",
+						},
+					},
+					Notes = "Creates an empty read-only cItemView.",
+				},
+				AsLegacyReadOnly =
+				{
+					Returns =
+					{
+						{
+							Type = "cItem",
+							IsConst = true,
+						},
+					},
+					Notes = "Returns a const {{cItem}} view for interoperability with legacy read-only APIs.",
+				},
+				GetEnchantments =
+				{
+					Returns =
+					{
+						{
+							Type = "cEnchantments",
+							IsConst = true,
+						},
+					},
+					Notes = "Returns the read-only {{cEnchantments}} attached to this item.",
+				},
+				GetItemCount =
+				{
+					Returns =
+					{
+						{
+							Type = "number",
+						},
+					},
+					Notes = "Returns the item stack count.",
+				},
+				GetItemDamage =
+				{
+					Returns =
+					{
+						{
+							Type = "number",
+						},
+					},
+					Notes = "Returns the item damage / metadata value.",
+				},
+				GetItemType =
+				{
+					Returns =
+					{
+						{
+							Type = "number",
+						},
+					},
+					Notes = "Returns the numeric item type ID.",
+				},
+				GetMaxStackSize =
+				{
+					Returns =
+					{
+						{
+							Type = "number",
+						},
+					},
+					Notes = "Returns the maximum stack size for this item type.",
+				},
+				IsEmpty =
+				{
+					Returns =
+					{
+						{
+							Type = "boolean",
+						},
+					},
+					Notes = "Returns true if the item view represents an empty stack.",
+				},
+				IsEqual =
+				{
+					{
+						Params =
+						{
+							{
+								Name = "Other",
+								Type = "cItem",
+							},
+						},
+						Returns =
+						{
+							{
+								Type = "boolean",
+							},
+						},
+						Notes = "Returns true if this item view can stack with Other (matching type, damage, enchantments, name, lore, and firework data).",
+					},
+					{
+						Params =
+						{
+							{
+								Name = "Other",
+								Type = "cItemView",
+							},
+						},
+						Returns =
+						{
+							{
+								Type = "boolean",
+							},
+						},
+						Notes = "Returns true if this item view can stack with Other.",
+					},
+				},
+				IsSameType =
+				{
+					Params =
+					{
+						{
+							Name = "Other",
+							Type = "cItem",
+						},
+					},
+					Returns =
+					{
+						{
+							Type = "boolean",
+						},
+					},
+					Notes = "Returns true if this item view has the same item type as Other (or both are empty).",
+				},
+			},
+		},
 		cItemFrame =
 		{
 			Functions =
@@ -7521,6 +7666,16 @@ local Item5 = cItem(E_ITEM_DIAMOND_CHESTPLATE, 1, 0, "thorns=1;unbreaking=3");
 						},
 					},
 					Notes = "Returns the item in the frame (readonly object, do not modify)",
+				},
+				GetItemView =
+				{
+					Returns =
+					{
+						{
+							Type = "cItemView",
+						},
+					},
+					Notes = "Returns a strictly read-only, non-depositable {{cItemView}} of the item in the frame.",
 				},
 				GetItemRotation =
 				{
@@ -7627,6 +7782,146 @@ This class represents a 2D array of items. It is used as the underlying storage 
 						},
 					},
 					Notes = "Same as AddItem, but works on an entire list of item stacks. The a_ItemStackList is modified to reflect the leftover items. If a_AllowNewStacks is set to false, only existing stacks can be topped up. If AllowNewStacks is set to true, empty slots can be used for the rest. If PrioritySlot is set to a non-negative value, then the corresponding slot will be used first (if empty or compatible with added items). If PrioritySlot is set to -1 (default), regular order applies. Returns the total number of items that fit.",
+				},
+				BurnSlot =
+				{
+					Params =
+					{
+						{
+							Name = "SlotNum",
+							Type = "number",
+						},
+						{
+							Name = "Reason",
+							Type = "string",
+						},
+					},
+					Returns =
+					{
+						{
+							Type = "number",
+						},
+					},
+					Notes = "Explicit authorized Sink: burns all items in SlotNum, recording the burn in ItemLedger, and returns the number of items burned.",
+				},
+				GetSlotView =
+				{
+					{
+						Params =
+						{
+							{
+								Name = "SlotNum",
+								Type = "number",
+							},
+						},
+						Returns =
+						{
+							{
+								Type = "cItemView",
+							},
+						},
+						Notes = "Returns a strictly read-only, non-depositable {{cItemView}} of the specified slot.",
+					},
+					{
+						Params =
+						{
+							{
+								Name = "X",
+								Type = "number",
+							},
+							{
+								Name = "Y",
+								Type = "number",
+							},
+						},
+						Returns =
+						{
+							{
+								Type = "cItemView",
+							},
+						},
+						Notes = "Returns a strictly read-only, non-depositable {{cItemView}} of the slot at (X, Y).",
+					},
+				},
+				MintSlot =
+				{
+					Params =
+					{
+						{
+							Name = "SlotNum",
+							Type = "number",
+						},
+						{
+							Name = "Blueprint",
+							Type = "cItem",
+						},
+						{
+							Name = "Reason",
+							Type = "string",
+						},
+					},
+					Returns =
+					{
+						{
+							Type = "boolean",
+						},
+					},
+					Notes = "Explicit authorized Source: mints Blueprint into an empty SlotNum and records the mint in ItemLedger. Returns false if SlotNum is invalid or already occupied.",
+				},
+				SwapSlots =
+				{
+					Params =
+					{
+						{
+							Name = "SlotNum",
+							Type = "number",
+						},
+						{
+							Name = "OtherGrid",
+							Type = "cItemGrid",
+						},
+						{
+							Name = "OtherSlotNum",
+							Type = "number",
+						},
+					},
+					Returns =
+					{
+						{
+							Type = "boolean",
+						},
+					},
+					Notes = "Conserving swap: atomically swaps SlotNum in this grid with OtherSlotNum in OtherGrid using the verified TransferSwap kernel. Returns true if swapped.",
+				},
+				TransferSlotTo =
+				{
+					Params =
+					{
+						{
+							Name = "SrcSlotNum",
+							Type = "number",
+						},
+						{
+							Name = "DstGrid",
+							Type = "cItemGrid",
+						},
+						{
+							Name = "DstSlotNum",
+							Type = "number",
+						},
+						{
+							Name = "MaxMove",
+							Type = "number",
+							IsOptional = true,
+						},
+					},
+					Returns =
+					{
+						{
+							Type = "number",
+						},
+					},
+					Notes = "Conserving transfer: atomically moves up to MaxMove (default 64) items from SrcSlotNum in this grid into DstSlotNum in DstGrid using the verified TransferMove kernel. Returns the exact number of items moved.",
 				},
 				ChangeSlotCount =
 				{
@@ -10150,6 +10445,17 @@ a_Player:OpenWindow(Window);
 					},
 					Notes = "Returns whether this pickup is allowed to combine with other similar pickups.",
 				},
+				BurnPayload =
+				{
+					Params =
+					{
+						{
+							Name = "Reason",
+							Type = "string",
+						},
+					},
+					Notes = "Explicit authorized Sink: burns any remaining item payload in this pickup and marks it collected.",
+				},
 				CollectedBy =
 				{
 					Params =
@@ -10187,6 +10493,37 @@ a_Player:OpenWindow(Window);
 						},
 					},
 					Notes = "Returns the item represented by this pickup",
+				},
+				GetItemView =
+				{
+					Returns =
+					{
+						{
+							Type = "cItemView",
+						},
+					},
+					Notes = "Returns a strictly read-only, non-depositable {{cItemView}} of the item represented by this pickup.",
+				},
+				TransferToGrid =
+				{
+					Params =
+					{
+						{
+							Name = "DstGrid",
+							Type = "cItemGrid",
+						},
+						{
+							Name = "DstSlotNum",
+							Type = "number",
+						},
+					},
+					Returns =
+					{
+						{
+							Type = "number",
+						},
+					},
+					Notes = "Conserving transfer: atomically transfers this pickup into DstGrid[DstSlotNum] using the verified TransferPickupClaim kernel, marking and destroying the pickup if emptied. Returns the exact number of items moved.",
 				},
 				GetLifetime =
 				{
@@ -10449,6 +10786,59 @@ a_Player:OpenWindow(Window);
 						},
 					},
 					Notes = "Returns the item the player is dragging in a UI window."
+				},
+				GetDraggingItemView =
+				{
+					Returns =
+					{
+						{
+							Type = "cItemView",
+						},
+					},
+					Notes = "Returns a strictly read-only, non-depositable {{cItemView}} of the item the player is dragging in a UI window.",
+				},
+				BurnDraggingItem =
+				{
+					Params =
+					{
+						{
+							Name = "Reason",
+							Type = "string",
+						},
+					},
+					Returns =
+					{
+						{
+							Type = "number",
+						},
+					},
+					Notes = "Explicit authorized Sink: burns all items in the player's dragging cursor and returns the number of items burned.",
+				},
+				TransferDraggingToGrid =
+				{
+					Params =
+					{
+						{
+							Name = "DstGrid",
+							Type = "cItemGrid",
+						},
+						{
+							Name = "DstSlotNum",
+							Type = "number",
+						},
+						{
+							Name = "MaxMove",
+							Type = "number",
+							IsOptional = true,
+						},
+					},
+					Returns =
+					{
+						{
+							Type = "number",
+						},
+					},
+					Notes = "Conserving transfer: atomically moves up to MaxMove (default 64) items from the player's dragging cursor into DstGrid[DstSlotNum] using the verified TransferMove kernel. Returns the exact number of items moved.",
 				},
 				GetEffectiveGameMode =
 				{

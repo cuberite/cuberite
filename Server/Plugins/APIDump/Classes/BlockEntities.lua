@@ -848,6 +848,17 @@ World:ForEachChestInChunk(Player:GetChunkX(), Player:GetChunkZ(),
 				},
 				Notes = "Returns the item in the flower pot.",
 			},
+			GetItemView =
+			{
+				Returns =
+				{
+					{
+						Name = "ItemView",
+						Type = "cItemView",
+					},
+				},
+				Notes = "Returns a strictly read-only, non-depositable {{cItemView}} of the item in the flower pot.",
+			},
 			IsItemInPot =
 			{
 				Returns =
