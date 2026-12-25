@@ -10,12 +10,15 @@
 
 
 
+#if defined(__clang__)
+__attribute__((no_sanitize("unsigned-integer-overflow")))
+#endif
 cVoronoiMap::cVoronoiMap(int a_Seed, int a_CellSize, int a_JitterSize) :
-	m_Noise1(a_Seed + 1),
-	m_Noise2(a_Seed + 2),
-	m_Noise3(a_Seed + 3),
+	m_Noise1(static_cast<int>(static_cast<UInt32>(a_Seed) + 1U)),
+	m_Noise2(static_cast<int>(static_cast<UInt32>(a_Seed) + 2U)),
+	m_Noise3(static_cast<int>(static_cast<UInt32>(a_Seed) + 3U)),
 	m_CellSize(std::max(a_CellSize, 2)),
-	m_JitterSize(Clamp(a_JitterSize, 1, a_CellSize)),
+	m_JitterSize(Clamp(a_JitterSize, 1, std::max(a_CellSize, 2))),
 	m_OddRowOffset(0),
 	m_CurrentCellX(9999999),  // Cell coords that are definitely out of the range for normal generator, so that the first query will overwrite them
 	m_CurrentCellZ(9999999)

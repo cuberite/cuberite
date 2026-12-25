@@ -117,7 +117,7 @@ void cCompositeChat::ParseText(const AString & a_ParseText)
 		{
 			case '&':  //< Color code
 			{
-				if ((i != 0) && (a_ParseText[i-1] == '\\'))
+				if ((i > cursor) && (a_ParseText[i - 1] == '\\'))
 				{
 					CurrentText.append(a_ParseText, cursor, i - cursor - 1).append("&");
 					AddTextPart(CurrentText, CurrentStyle);
@@ -131,6 +131,11 @@ void cCompositeChat::ParseText(const AString & a_ParseText)
 					CurrentText.append(a_ParseText, cursor, i - cursor);
 					AddTextPart(CurrentText, CurrentStyle);
 					CurrentText.clear();
+				}
+				if (i + 1 >= len)
+				{
+					cursor = i;
+					break;
 				}
 				i++;
 				cursor = i + 1;
@@ -178,7 +183,7 @@ void cCompositeChat::ParseText(const AString & a_ParseText)
 						// Go till the last non-whitespace char in the text:
 						for (; i < len; i++)
 						{
-							if (isspace(a_ParseText[i]))
+							if (isspace(static_cast<unsigned char>(a_ParseText[i])))
 							{
 								break;
 							}

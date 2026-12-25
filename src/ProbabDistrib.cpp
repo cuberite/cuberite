@@ -5,6 +5,7 @@
 
 #include "Globals.h"
 #include "ProbabDistrib.h"
+#include "FormalKernels.h"
 
 
 
@@ -22,11 +23,14 @@ cProbabDistrib::cProbabDistrib(int a_MaxValue) :
 
 void cProbabDistrib::SetPoints(const cProbabDistrib::cPoints & a_Points)
 {
-	ASSERT(!a_Points.empty());
 	m_Sum = 0;
 	m_Cumulative.clear();
+	if (a_Points.empty())
+	{
+		return;
+	}
 	m_Cumulative.reserve(a_Points.size() + 1);
-	int ProbSum = 0;
+	Int64 ProbSum = 0;
 	int LastProb = 0;
 	int LastValue = -1;
 	if (a_Points[0].m_Value != 0)
@@ -41,17 +45,31 @@ void cProbabDistrib::SetPoints(const cProbabDistrib::cPoints & a_Points)
 			continue;
 		}
 
-		// Add the current trapezoid to the sum:
-		ProbSum += (LastProb + itr->m_Probability) * (itr->m_Value - LastValue) / 2;
+		// Add the current trapezoid to the sum without signed overflow:
+		double Area = (static_cast<double>(LastProb) + static_cast<double>(itr->m_Probability)) *
+			(static_cast<double>(itr->m_Value) - static_cast<double>(LastValue)) * 0.5;
+		double NextSum = static_cast<double>(ProbSum) + Area;
+		if (NextSum <= 0.0)
+		{
+			ProbSum = 0;
+		}
+		else if (NextSum >= static_cast<double>(std::numeric_limits<int>::max()))
+		{
+			ProbSum = std::numeric_limits<int>::max();
+		}
+		else
+		{
+			ProbSum = static_cast<Int64>(NextSum);
+		}
 		LastProb = itr->m_Probability;
 		LastValue = itr->m_Value;
-		m_Cumulative.emplace_back(itr->m_Value, ProbSum);
+		m_Cumulative.emplace_back(itr->m_Value, static_cast<int>(ProbSum));
 	}  // for itr - a_Points[]
 	if (LastValue != m_MaxValue)
 	{
-		m_Cumulative.emplace_back(m_MaxValue, 0);  // Always push in the last point for easier search algorithm bounds
+		m_Cumulative.emplace_back(m_MaxValue, static_cast<int>(ProbSum));  // Always push in the last point for easier search algorithm bounds
 	}
-	m_Sum = ProbSum;
+	m_Sum = static_cast<int>(ProbSum);
 }
 
 
@@ -97,7 +115,11 @@ bool cProbabDistrib::SetDefString(const AString & a_DefString)
 
 int cProbabDistrib::Random(MTRand & a_Rand) const
 {
-	return MapValue(a_Rand.RandInt(m_Sum));
+	if ((m_Sum <= 0) || (m_Cumulative.size() < 2))
+	{
+		return 0;
+	}
+	return MapValue(a_Rand.RandInt(m_Sum - 1));
 }
 
 
@@ -106,8 +128,11 @@ int cProbabDistrib::Random(MTRand & a_Rand) const
 
 int cProbabDistrib::MapValue(int a_OrigValue) const
 {
-	ASSERT(a_OrigValue >= 0);
-	ASSERT(a_OrigValue < m_Sum);
+	if ((m_Sum <= 0) || (m_Cumulative.size() < 2))
+	{
+		return 0;
+	}
+	a_OrigValue = std::clamp(a_OrigValue, 0, m_Sum - 1);
 
 	// Binary search through m_Cumulative for placement:
 	size_t Lo = 0;
@@ -127,11 +152,14 @@ int cProbabDistrib::MapValue(int a_OrigValue) const
 	}
 	ASSERT(Hi - Lo == 1);
 
-	// Linearly interpolate between Lo and Hi:
-	int ProbDif  = m_Cumulative[Hi].m_Probability - m_Cumulative[Lo].m_Probability;
-	ProbDif = (ProbDif != 0) ? ProbDif : 1;
-	int ValueDif = m_Cumulative[Hi].m_Value - m_Cumulative[Lo].m_Value;
-	return m_Cumulative[Lo].m_Value + (a_OrigValue - m_Cumulative[Lo].m_Probability) * ValueDif / ProbDif;
+	// Linearly interpolate between Lo and Hi using 64-bit arithmetic to avoid signed overflow:
+	return FormalKernels::InterpolateProbab(
+		m_Cumulative[Lo].m_Probability,
+		m_Cumulative[Hi].m_Probability,
+		m_Cumulative[Lo].m_Value,
+		m_Cumulative[Hi].m_Value,
+		a_OrigValue
+	);
 }
 
 
