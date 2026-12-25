@@ -54,7 +54,13 @@ namespace VerticalStrategy
 		{
 			std::swap(maxHeight, a_Min);
 		}
-		a_Range = maxHeight - a_Min + 1;
+		const Int64 Range64 = static_cast<Int64>(maxHeight) - static_cast<Int64>(a_Min) + 1;
+		if ((Range64 <= 0) || (Range64 > std::numeric_limits<int>::max()))
+		{
+			CONDWARNING(a_LogWarnings, "Vertical strategy range overflow in \"%s\"!", a_Params.c_str());
+			return false;
+		}
+		a_Range = static_cast<int>(Range64);
 		return true;
 	}
 }
@@ -119,7 +125,8 @@ public:
 	virtual int GetVerticalPlacement(int a_BlockX, int a_BlockZ) override
 	{
 		cNoise Noise(m_Seed);
-		return m_Min + (Noise.IntNoise2DInt(a_BlockX, a_BlockZ) / 7) % m_Range;
+		const Int64 Res = static_cast<Int64>(m_Min) + (Noise.IntNoise2DInt(a_BlockX, a_BlockZ) / 7) % m_Range;
+		return static_cast<int>(std::clamp<Int64>(Res, std::numeric_limits<int>::min(), std::numeric_limits<int>::max()));
 	}
 
 
@@ -142,14 +149,20 @@ public:
 		{
 			std::swap(m_Min, Max);
 		}
-		m_Range = Max - m_Min + 1;
+		const Int64 Range64 = static_cast<Int64>(Max) - static_cast<Int64>(m_Min) + 1;
+		if ((Range64 <= 0) || (Range64 > std::numeric_limits<int>::max()))
+		{
+			CONDWARNING(a_LogWarnings, "Vertical strategy range overflow in \"%s\"!", a_Params.c_str());
+			return false;
+		}
+		m_Range = static_cast<int>(Range64);
 		return true;
 	}
 
 
 	virtual void AssignGens(int a_Seed, cBiomeGen & a_BiomeGen, cTerrainHeightGen & a_TerrainHeightGen, int a_SeaLevel) override
 	{
-		m_Seed = a_Seed + SEED_OFFSET;
+		m_Seed = static_cast<int>(static_cast<UInt32>(static_cast<UInt64>(static_cast<UInt32>(a_Seed)) + static_cast<UInt64>(SEED_OFFSET)));
 	}
 
 protected:
@@ -180,8 +193,9 @@ public:
 		cChunkDef::HeightMap HeightMap;
 		m_HeightGen->GenHeightMap({ChunkX, ChunkZ}, HeightMap);
 		cNoise noise(m_Seed);
-		int rel = m_MinRelHeight + (noise.IntNoise2DInt(a_BlockX, a_BlockZ) / 7) % m_RelHeightRange + 1;
-		return cChunkDef::GetHeight(HeightMap, a_BlockX - ChunkX * cChunkDef::Width, a_BlockZ - ChunkZ * cChunkDef::Width) + rel;
+		const Int64 rel = static_cast<Int64>(m_MinRelHeight) + (noise.IntNoise2DInt(a_BlockX, a_BlockZ) / 7) % m_RelHeightRange + 1;
+		const Int64 res = static_cast<Int64>(cChunkDef::GetHeight(HeightMap, a_BlockX - ChunkX * cChunkDef::Width, a_BlockZ - ChunkZ * cChunkDef::Width)) + rel;
+		return static_cast<int>(std::clamp<Int64>(res, std::numeric_limits<int>::min(), std::numeric_limits<int>::max()));
 	}
 
 
@@ -196,7 +210,7 @@ public:
 
 	virtual void AssignGens(int a_Seed, cBiomeGen & a_BiomeGen, cTerrainHeightGen & a_HeightGen, int a_SeaLevel) override
 	{
-		m_Seed = a_Seed + SEED_OFFSET;
+		m_Seed = static_cast<int>(static_cast<UInt32>(static_cast<UInt64>(static_cast<UInt32>(a_Seed)) + static_cast<UInt64>(SEED_OFFSET)));
 		m_HeightGen = &a_HeightGen;
 	}
 
@@ -236,8 +250,9 @@ public:
 		int terrainHeight = static_cast<int>(cChunkDef::GetHeight(HeightMap, a_BlockX - ChunkX * cChunkDef::Width, a_BlockZ - ChunkZ * cChunkDef::Width));
 		terrainHeight = std::max(1 + terrainHeight, m_SeaLevel);
 		cNoise noise(m_Seed);
-		int rel = m_MinRelHeight + (noise.IntNoise2DInt(a_BlockX, a_BlockZ) / 7) % m_RelHeightRange + 1;
-		return terrainHeight + rel;
+		const Int64 rel = static_cast<Int64>(m_MinRelHeight) + (noise.IntNoise2DInt(a_BlockX, a_BlockZ) / 7) % m_RelHeightRange + 1;
+		const Int64 res = static_cast<Int64>(terrainHeight) + rel;
+		return static_cast<int>(std::clamp<Int64>(res, std::numeric_limits<int>::min(), std::numeric_limits<int>::max()));
 	}
 
 
@@ -252,7 +267,7 @@ public:
 
 	virtual void AssignGens(int a_Seed, cBiomeGen & a_BiomeGen, cTerrainHeightGen & a_HeightGen, int a_SeaLevel) override
 	{
-		m_Seed = a_Seed + SEED_OFFSET;
+		m_Seed = static_cast<int>(static_cast<UInt32>(static_cast<UInt64>(static_cast<UInt32>(a_Seed)) + static_cast<UInt64>(SEED_OFFSET)));
 		m_HeightGen = &a_HeightGen;
 		m_SeaLevel = a_SeaLevel;
 	}

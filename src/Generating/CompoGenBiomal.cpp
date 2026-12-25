@@ -163,8 +163,8 @@ class cCompoGenBiomal :
 public:
 	cCompoGenBiomal(int a_Seed) :
 		m_SeaLevel(62),
-		m_OceanFloorSelect(a_Seed + 1),
-		m_MesaFloor(a_Seed + 2)
+		m_OceanFloorSelect(static_cast<int>(static_cast<UInt32>(a_Seed) + 1U)),
+		m_MesaFloor(static_cast<int>(static_cast<UInt32>(a_Seed) + 2U))
 	{
 		initMesaPattern(a_Seed);
 	}

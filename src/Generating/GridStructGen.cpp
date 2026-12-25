@@ -122,7 +122,7 @@ void cGridStructGen::SetGeneratorParams(const AStringMap & a_GeneratorParams)
 
 	// Set the seed based on the seed offset from the parameters:
 	auto seedOffset = GetStringMapInteger<int>(a_GeneratorParams, "SeedOffset", 0);
-	m_Seed = m_BaseSeed + seedOffset;
+	m_Seed = static_cast<int>(static_cast<UInt32>(m_BaseSeed) + static_cast<UInt32>(seedOffset));
 	m_Noise.SetSeed(m_Seed);
 }
 

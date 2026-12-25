@@ -985,7 +985,7 @@ void cFinishGenSprinkleFoliage::GenFinish(cChunkDesc & a_ChunkDesc)
 					else if ((val1 > 0.5) && (val2 < -0.5))
 					{
 						float val3 = m_Noise.CubicNoise2D(xx * 0.01f + 10, zz * 0.01f + 10);
-						a_ChunkDesc.SetBlockTypeMeta(x, ++Top, z, E_BLOCK_PUMPKIN, static_cast<unsigned>(val3 * 8) % 4);
+						a_ChunkDesc.SetBlockTypeMeta(x, ++Top, z, E_BLOCK_PUMPKIN, static_cast<NIBBLETYPE>(static_cast<unsigned>(static_cast<int>(val3 * 8.0f)) % 4U));
 					}
 					break;
 				}  // case E_BLOCK_GRASS
@@ -1423,7 +1423,7 @@ void cFinishGenPreSimulator::StationarizeFluid(
 // cFinishGenFluidSprings:
 
 cFinishGenFluidSprings::cFinishGenFluidSprings(int a_Seed, BLOCKTYPE a_Fluid, cIniFile & a_IniFile, eDimension a_Dimension) :
-	m_Noise(a_Seed + a_Fluid * 100),  // Need to take fluid into account, otherwise water and lava springs generate next to each other
+	m_Noise(static_cast<int>(static_cast<UInt32>(a_Seed) + static_cast<UInt32>(a_Fluid) * 100U)),  // Need to take fluid into account, otherwise water and lava springs generate next to each other
 	m_HeightDistribution(cChunkDef::Height - 1),
 	m_Fluid(a_Fluid)
 {

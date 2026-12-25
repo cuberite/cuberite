@@ -62,6 +62,10 @@ void cChunkDesc::FillBlocks(BLOCKTYPE a_BlockType, NIBBLETYPE a_BlockMeta)
 
 void cChunkDesc::SetBlockTypeMeta(int a_RelX, int a_RelY, int a_RelZ, BLOCKTYPE a_BlockType, NIBBLETYPE a_BlockMeta)
 {
+	if (!cChunkDef::IsValidRelPos({ a_RelX, a_RelY, a_RelZ }))
+	{
+		return;
+	}
 	m_BlockArea.SetRelBlockTypeMeta(a_RelX, a_RelY, a_RelZ, a_BlockType, a_BlockMeta);
 }
 
@@ -71,6 +75,12 @@ void cChunkDesc::SetBlockTypeMeta(int a_RelX, int a_RelY, int a_RelZ, BLOCKTYPE 
 
 void cChunkDesc::GetBlockTypeMeta(int a_RelX, int a_RelY, int a_RelZ, BLOCKTYPE & a_BlockType, NIBBLETYPE & a_BlockMeta) const
 {
+	if (!cChunkDef::IsValidRelPos({ a_RelX, a_RelY, a_RelZ }))
+	{
+		a_BlockType = E_BLOCK_AIR;
+		a_BlockMeta = 0;
+		return;
+	}
 	m_BlockArea.GetRelBlockTypeMeta(a_RelX, a_RelY, a_RelZ, a_BlockType, a_BlockMeta);
 }
 
@@ -80,6 +90,10 @@ void cChunkDesc::GetBlockTypeMeta(int a_RelX, int a_RelY, int a_RelZ, BLOCKTYPE 
 
 void cChunkDesc::SetBlockType(int a_RelX, int a_RelY, int a_RelZ, BLOCKTYPE a_BlockType)
 {
+	if (!cChunkDef::IsValidRelPos({ a_RelX, a_RelY, a_RelZ }))
+	{
+		return;
+	}
 	cChunkDef::SetBlock(m_BlockArea.GetBlockTypes(), a_RelX, a_RelY, a_RelZ, a_BlockType);
 }
 
@@ -89,6 +103,10 @@ void cChunkDesc::SetBlockType(int a_RelX, int a_RelY, int a_RelZ, BLOCKTYPE a_Bl
 
 BLOCKTYPE cChunkDesc::GetBlockType(int a_RelX, int a_RelY, int a_RelZ) const
 {
+	if (!cChunkDef::IsValidRelPos({ a_RelX, a_RelY, a_RelZ }))
+	{
+		return E_BLOCK_AIR;
+	}
 	return cChunkDef::GetBlock(m_BlockArea.GetBlockTypes(), a_RelX, a_RelY, a_RelZ);
 }
 
@@ -98,6 +116,10 @@ BLOCKTYPE cChunkDesc::GetBlockType(int a_RelX, int a_RelY, int a_RelZ) const
 
 NIBBLETYPE cChunkDesc::GetBlockMeta(int a_RelX, int a_RelY, int a_RelZ) const
 {
+	if (!cChunkDef::IsValidRelPos({ a_RelX, a_RelY, a_RelZ }))
+	{
+		return 0;
+	}
 	return m_BlockArea.GetRelBlockMeta(a_RelX, a_RelY, a_RelZ);
 }
 
@@ -107,6 +129,10 @@ NIBBLETYPE cChunkDesc::GetBlockMeta(int a_RelX, int a_RelY, int a_RelZ) const
 
 void cChunkDesc::SetBlockMeta(int a_RelX, int a_RelY, int a_RelZ, NIBBLETYPE a_BlockMeta)
 {
+	if (!cChunkDef::IsValidRelPos({ a_RelX, a_RelY, a_RelZ }))
+	{
+		return;
+	}
 	m_BlockArea.SetRelBlockMeta(a_RelX, a_RelY, a_RelZ, a_BlockMeta);
 }
 
@@ -116,6 +142,10 @@ void cChunkDesc::SetBlockMeta(int a_RelX, int a_RelY, int a_RelZ, NIBBLETYPE a_B
 
 void cChunkDesc::SetBiome(int a_RelX, int a_RelZ, EMCSBiome a_BiomeID)
 {
+	if ((a_RelX < 0) || (a_RelX >= cChunkDef::Width) || (a_RelZ < 0) || (a_RelZ >= cChunkDef::Width))
+	{
+		return;
+	}
 	cChunkDef::SetBiome(m_BiomeMap, a_RelX, a_RelZ, a_BiomeID);
 }
 
@@ -125,6 +155,10 @@ void cChunkDesc::SetBiome(int a_RelX, int a_RelZ, EMCSBiome a_BiomeID)
 
 EMCSBiome cChunkDesc::GetBiome(int a_RelX, int a_RelZ) const
 {
+	if ((a_RelX < 0) || (a_RelX >= cChunkDef::Width) || (a_RelZ < 0) || (a_RelZ >= cChunkDef::Width))
+	{
+		return biInvalidBiome;
+	}
 	return cChunkDef::GetBiome(m_BiomeMap, a_RelX, a_RelZ);
 }
 
@@ -134,6 +168,10 @@ EMCSBiome cChunkDesc::GetBiome(int a_RelX, int a_RelZ) const
 
 void cChunkDesc::SetHeight(int a_RelX, int a_RelZ, HEIGHTTYPE a_Height)
 {
+	if ((a_RelX < 0) || (a_RelX >= cChunkDef::Width) || (a_RelZ < 0) || (a_RelZ >= cChunkDef::Width))
+	{
+		return;
+	}
 	cChunkDef::SetHeight(m_HeightMap, a_RelX, a_RelZ, a_Height);
 }
 
@@ -143,6 +181,10 @@ void cChunkDesc::SetHeight(int a_RelX, int a_RelZ, HEIGHTTYPE a_Height)
 
 HEIGHTTYPE cChunkDesc::GetHeight(int a_RelX, int a_RelZ) const
 {
+	if ((a_RelX < 0) || (a_RelX >= cChunkDef::Width) || (a_RelZ < 0) || (a_RelZ >= cChunkDef::Width))
+	{
+		return 0;
+	}
 	return cChunkDef::GetHeight(m_HeightMap, a_RelX, a_RelZ);
 }
 

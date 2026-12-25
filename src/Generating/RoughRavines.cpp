@@ -30,8 +30,8 @@ public:
 		int a_GridX, int a_GridZ, int a_OriginX, int a_OriginZ
 	):
 		Super(a_GridX, a_GridZ, a_OriginX, a_OriginZ),
-		m_Seed(a_Seed + 100),
-		m_Noise(a_Seed + 100),
+		m_Seed(static_cast<int>(static_cast<UInt32>(a_Seed) + 100U)),
+		m_Noise(static_cast<int>(static_cast<UInt32>(a_Seed) + 100U)),
 		m_Roughness(a_Roughness)
 	{
 		// Create the basic structure - 2 lines meeting at the centerpoint:
@@ -136,7 +136,7 @@ protected:
 		int h = 0;
 		while (h < cChunkDef::Height)
 		{
-			m_Noise.SetSeed(m_Seed + h);
+			m_Noise.SetSeed(static_cast<int>(static_cast<UInt32>(m_Seed) + static_cast<UInt32>(h)));
 			int rnd = m_Noise.IntNoise2DInt(a_GridX, a_GridZ) / 13;
 			int NumBlocks = (rnd % 3) + 2;
 			rnd = rnd / 4;
