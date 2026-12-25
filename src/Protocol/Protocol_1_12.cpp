@@ -1122,15 +1122,29 @@ bool cProtocol_1_12::HandlePacket(cByteBuffer & a_ByteBuffer, UInt32 a_PacketTyp
 
 		case State::Game:
 		{
+			if (m_Client->GetPlayer() == nullptr)
+			{
+				// During Forge handshake before the player has spawned, only accept KeepAlive and PluginMessage:
+				switch (a_PacketType)
+				{
+					case 0x0a: HandlePacketPluginMessage(a_ByteBuffer); return true;
+					case 0x0c: HandlePacketKeepAlive    (a_ByteBuffer); return true;
+					default:
+					{
+						a_ByteBuffer.SkipRead(a_ByteBuffer.GetReadableSpace());
+						return true;
+					}
+				}
+			}
 			switch (a_PacketType)
 			{
 				case 0x00: HandleConfirmTeleport(a_ByteBuffer); return true;
-				case 0x01: break;  // Prepare Crafting Grid, not yet implemented
+				case 0x01: a_ByteBuffer.SkipRead(a_ByteBuffer.GetReadableSpace()); return true;  // Prepare Crafting Grid, not yet implemented
 				case 0x02: HandlePacketTabComplete(a_ByteBuffer); return true;
 				case 0x03: HandlePacketChatMessage(a_ByteBuffer); return true;
 				case 0x04: HandlePacketClientStatus(a_ByteBuffer); return true;
 				case 0x05: HandlePacketClientSettings(a_ByteBuffer); return true;
-				case 0x06: break;  // Confirm transaction - not used in Cuberite
+				case 0x06: a_ByteBuffer.SkipRead(a_ByteBuffer.GetReadableSpace()); return true;  // Confirm transaction - not used in Cuberite
 				case 0x07: HandlePacketEnchantItem(a_ByteBuffer); return true;
 				case 0x08: HandlePacketWindowClick(a_ByteBuffer); return true;
 				case 0x09: HandlePacketWindowClose(a_ByteBuffer); return true;
@@ -1252,6 +1266,20 @@ bool cProtocol_1_12_1::HandlePacket(cByteBuffer & a_ByteBuffer, UInt32 a_PacketT
 
 		case State::Game:
 		{
+			if (m_Client->GetPlayer() == nullptr)
+			{
+				// During Forge handshake before the player has spawned, only accept KeepAlive and PluginMessage:
+				switch (a_PacketType)
+				{
+					case 0x09: HandlePacketPluginMessage(a_ByteBuffer); return true;
+					case 0x0b: HandlePacketKeepAlive    (a_ByteBuffer); return true;
+					default:
+					{
+						a_ByteBuffer.SkipRead(a_ByteBuffer.GetReadableSpace());
+						return true;
+					}
+				}
+			}
 			switch (a_PacketType)
 			{
 				case 0x00: HandleConfirmTeleport(a_ByteBuffer); return true;
@@ -1259,7 +1287,7 @@ bool cProtocol_1_12_1::HandlePacket(cByteBuffer & a_ByteBuffer, UInt32 a_PacketT
 				case 0x02: HandlePacketChatMessage(a_ByteBuffer); return true;
 				case 0x03: HandlePacketClientStatus(a_ByteBuffer); return true;
 				case 0x04: HandlePacketClientSettings(a_ByteBuffer); return true;
-				case 0x05: break;  // Confirm transaction - not used in Cuberite
+				case 0x05: a_ByteBuffer.SkipRead(a_ByteBuffer.GetReadableSpace()); return true;  // Confirm transaction - not used in Cuberite
 				case 0x06: HandlePacketEnchantItem(a_ByteBuffer); return true;
 				case 0x07: HandlePacketWindowClick(a_ByteBuffer); return true;
 				case 0x08: HandlePacketWindowClose(a_ByteBuffer); return true;

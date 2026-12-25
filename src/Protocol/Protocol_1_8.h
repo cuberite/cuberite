@@ -225,7 +225,7 @@ protected:
 	virtual void SendEntitySpawn(const cEntity & a_Entity, const UInt8 a_ObjectType, const Int32 a_ObjectData);
 
 	/** Sends the packet to the client. Called by the cPacketizer's destructor. */
-	virtual void SendPacket(cPacketizer & a_Packet) override;
+	virtual void SendPacket(cPacketizer & a_Packet) TSA_REQUIRES(m_CSPacket) override;
 
 	/** Writes the block entity data for the specified block entity into the packet. */
 	virtual void WriteBlockEntity(cFastNBTWriter & a_Writer, const cBlockEntity & a_BlockEntity) const;
@@ -248,10 +248,19 @@ private:
 
 	AString m_AuthServerID;
 
-	bool m_IsEncrypted;
+	/** Protects m_Encryptor and m_IsEncryptorEnabled across incoming (StartEncryption) and outgoing (DataPrepared) threads. */
+	cCriticalSection m_CSEncryption;
+
+	bool m_IsDecryptorEnabled;
+	bool m_IsEncryptorEnabled TSA_GUARDED_BY(m_CSEncryption);
+
+	bool m_HasReceivedStatusRequest;
+	bool m_HasReceivedStatusPing;
+	bool m_HasReceivedLoginStart;
+	bool m_HasReceivedEncryptionResponse;
 
 	cAesCfb128Decryptor m_Decryptor;
-	cAesCfb128Encryptor m_Encryptor;
+	cAesCfb128Encryptor m_Encryptor TSA_GUARDED_BY(m_CSEncryption);
 
 	CircularBufferCompressor m_Compressor;
 	CircularBufferExtractor m_Extractor;

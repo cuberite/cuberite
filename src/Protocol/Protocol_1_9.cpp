@@ -826,6 +826,20 @@ bool cProtocol_1_9_0::HandlePacket(cByteBuffer & a_ByteBuffer, UInt32 a_PacketTy
 
 		case State::Game:
 		{
+			if (m_Client->GetPlayer() == nullptr)
+			{
+				// During Forge handshake before the player has spawned, only accept KeepAlive and PluginMessage:
+				switch (a_PacketType)
+				{
+					case 0x09: HandlePacketPluginMessage(a_ByteBuffer); return true;
+					case 0x0b: HandlePacketKeepAlive    (a_ByteBuffer); return true;
+					default:
+					{
+						a_ByteBuffer.SkipRead(a_ByteBuffer.GetReadableSpace());
+						return true;
+					}
+				}
+			}
 			switch (a_PacketType)
 			{
 				case 0x00: HandleConfirmTeleport              (a_ByteBuffer); return true;
@@ -833,7 +847,7 @@ bool cProtocol_1_9_0::HandlePacket(cByteBuffer & a_ByteBuffer, UInt32 a_PacketTy
 				case 0x02: HandlePacketChatMessage            (a_ByteBuffer); return true;
 				case 0x03: HandlePacketClientStatus           (a_ByteBuffer); return true;
 				case 0x04: HandlePacketClientSettings         (a_ByteBuffer); return true;
-				case 0x05: break;  // Confirm transaction - not used in MCS
+				case 0x05: a_ByteBuffer.SkipRead(a_ByteBuffer.GetReadableSpace()); return true;  // Confirm transaction - not used in MCS
 				case 0x06: HandlePacketEnchantItem            (a_ByteBuffer); return true;
 				case 0x07: HandlePacketWindowClick            (a_ByteBuffer); return true;
 				case 0x08: HandlePacketWindowClose            (a_ByteBuffer); return true;
@@ -1015,6 +1029,12 @@ void cProtocol_1_9_0::HandlePacketPlayerPos(cByteBuffer & a_ByteBuffer)
 	HANDLE_READ(a_ByteBuffer, ReadBEDouble, double, PosZ);
 	HANDLE_READ(a_ByteBuffer, ReadBool,     bool,   IsOnGround);
 
+	if (!IsValidCoord(PosX) || !IsValidCoord(PosY) || !IsValidCoord(PosZ))
+	{
+		m_Client->Kick("Invalid position");
+		return;
+	}
+
 	if (m_IsTeleportIdConfirmed)
 	{
 		m_Client->HandlePlayerMove({PosX, PosY, PosZ}, IsOnGround);
@@ -1034,6 +1054,15 @@ void cProtocol_1_9_0::HandlePacketPlayerPosLook(cByteBuffer & a_ByteBuffer)
 	HANDLE_READ(a_ByteBuffer, ReadBEFloat,  float,  Pitch);
 	HANDLE_READ(a_ByteBuffer, ReadBool,     bool,   IsOnGround);
 
+	if (
+		!IsValidCoord(PosX) || !IsValidCoord(PosY) || !IsValidCoord(PosZ) ||
+		!IsValidAngle(Yaw) || !IsValidAngle(Pitch)
+	)
+	{
+		m_Client->Kick("Invalid position or look direction");
+		return;
+	}
+
 	if (m_IsTeleportIdConfirmed)
 	{
 		m_Client->HandlePlayerMoveLook({PosX, PosY, PosZ}, Yaw, Pitch, IsOnGround);
@@ -1049,6 +1078,12 @@ void cProtocol_1_9_0::HandlePacketSteerVehicle(cByteBuffer & a_ByteBuffer)
 	HANDLE_READ(a_ByteBuffer, ReadBEFloat, float, Sideways);
 	HANDLE_READ(a_ByteBuffer, ReadBEFloat, float, Forward);
 	HANDLE_READ(a_ByteBuffer, ReadBEUInt8, UInt8, Flags);
+
+	if (!IsFiniteFloat(Sideways) || !IsFiniteFloat(Forward))
+	{
+		m_Client->Kick("Invalid vehicle steer input");
+		return;
+	}
 
 	if ((Flags & 0x2) != 0)
 	{
@@ -1142,7 +1177,7 @@ void cProtocol_1_9_0::HandlePacketUseEntity(cByteBuffer & a_ByteBuffer)
 		}
 		default:
 		{
-			ASSERT(!"Unhandled use entity type!");
+			LOGD("Unhandled use entity type: %u", Type);
 			return;
 		}
 	}
@@ -1171,6 +1206,15 @@ void cProtocol_1_9_0::HandlePacketVehicleMove(cByteBuffer & a_ByteBuffer)
 	HANDLE_READ(a_ByteBuffer, ReadBEDouble, double, zPos);
 	HANDLE_READ(a_ByteBuffer, ReadBEFloat,  float,  yaw);
 	HANDLE_READ(a_ByteBuffer, ReadBEFloat,  float,  pitch);
+
+	if (
+		!IsValidCoord(xPos) || !IsValidCoord(yPos) || !IsValidCoord(zPos) ||
+		!IsValidAngle(yaw) || !IsValidAngle(pitch)
+	)
+	{
+		m_Client->Kick("Invalid vehicle position");
+		return;
+	}
 
 	// Get the players vehicle
 	cEntity * Vehicle = m_Client->GetPlayer()->GetAttached();
@@ -1249,6 +1293,12 @@ void cProtocol_1_9_0::HandlePacketWindowClick(cByteBuffer & a_ByteBuffer)
 
 void cProtocol_1_9_0::HandleVanillaPluginMessage(cByteBuffer & a_ByteBuffer, std::string_view a_Channel)
 {
+	if ((a_Channel != "Brand") && (m_Client->GetPlayer() == nullptr))
+	{
+		a_ByteBuffer.SkipRead(a_ByteBuffer.GetReadableSpace());
+		return;
+	}
+
 	if (a_Channel == "AutoCmd")
 	{
 		HANDLE_READ(a_ByteBuffer, ReadBEInt32, Int32, BlockX);
@@ -1306,7 +1356,7 @@ void cProtocol_1_9_0::ParseItemMetadata(cItem & a_Item, const ContiguousByteBuff
 	if (!NBT.IsValid())
 	{
 		AString HexDump;
-		CreateHexDump(HexDump, a_Metadata.data(), std::max<size_t>(a_Metadata.size(), 1024), 16);
+		CreateHexDump(HexDump, a_Metadata.data(), std::min<size_t>(a_Metadata.size(), 1024), 16);
 		LOGWARNING("Cannot parse NBT item metadata: %s at (%zu / %zu bytes)\n%s",
 			NBT.GetErrorCode().message().c_str(), NBT.GetErrorPos(), a_Metadata.size(), HexDump.c_str()
 		);
@@ -1342,7 +1392,10 @@ void cProtocol_1_9_0::ParseItemMetadata(cItem & a_Item, const ContiguousByteBuff
 							a_Item.m_LoreTable.clear();
 							for (int loretag = NBT.GetFirstChild(displaytag); loretag >= 0; loretag = NBT.GetNextSibling(loretag))  // Loop through array of strings
 							{
-								a_Item.m_LoreTable.push_back(NBT.GetString(loretag));
+								if (NBT.GetType(loretag) == TAG_String)
+								{
+									a_Item.m_LoreTable.push_back(NBT.GetString(loretag));
+								}
 							}
 						}
 						else if ((NBT.GetType(displaytag) == TAG_Int) && (NBT.GetName(displaytag) == "color"))

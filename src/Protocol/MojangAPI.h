@@ -76,7 +76,11 @@ public:
 	void AddPlayerProfile(const AString & a_PlayerName, const cUUID & a_UUID, const Json::Value & a_Properties);
 
 	/** Sets the m_RankMgr that is used for name-uuid notifications. Accepts nullptr to remove the binding. */
-	void SetRankManager(cRankManager * a_RankManager) { m_RankMgr = a_RankManager; }
+	void SetRankManager(cRankManager * a_RankManager)
+	{
+		cCSLock Lock(m_CSRankMgr);
+		m_RankMgr = a_RankManager;
+	}
 
 protected:
 	/** The thread that periodically checks for stale data and re-queries it from the server. */
@@ -139,30 +143,30 @@ protected:
 	For example "https://sessionserver.mojang.com/session/minecraft/profile/%UUID%?unsigned=false". */
 	AString m_UUIDToProfileUrl;
 
-	/** Cache for the Name-to-UUID lookups. The map key is lowercased PlayerName. Protected by m_CSNameToUUID. */
-	cProfileMap m_NameToUUID;
-
 	/** Protects m_NameToUUID against simultaneous multi-threaded access. */
 	cCriticalSection m_CSNameToUUID;
 
-	/** Cache for the Name-to-UUID lookups. The map key is lowercased short UUID. Protected by m_CSUUIDToName. */
-	cUUIDProfileMap m_UUIDToName;
+	/** Cache for the Name-to-UUID lookups. The map key is lowercased PlayerName. Protected by m_CSNameToUUID. */
+	cProfileMap m_NameToUUID TSA_GUARDED_BY(m_CSNameToUUID);
 
 	/** Protects m_UUIDToName against simultaneous multi-threaded access. */
 	cCriticalSection m_CSUUIDToName;
 
-	/** Cache for the UUID-to-profile lookups. The map key is lowercased short UUID.
-	Protected by m_CSUUIDToProfile. */
-	cUUIDProfileMap m_UUIDToProfile;
+	/** Cache for the Name-to-UUID lookups. The map key is lowercased short UUID. Protected by m_CSUUIDToName. */
+	cUUIDProfileMap m_UUIDToName TSA_GUARDED_BY(m_CSUUIDToName);
 
 	/** Protects m_UUIDToProfile against simultaneous multi-threaded access. */
 	cCriticalSection m_CSUUIDToProfile;
 
-	/** The rank manager that is notified of the name-uuid pairings. May be nullptr. Protected by m_CSRankMgr. */
-	cRankManager * m_RankMgr;
+	/** Cache for the UUID-to-profile lookups. The map key is lowercased short UUID.
+	Protected by m_CSUUIDToProfile. */
+	cUUIDProfileMap m_UUIDToProfile TSA_GUARDED_BY(m_CSUUIDToProfile);
 
 	/** Protects m_RankMgr agains simultaneous multi-threaded access. */
 	cCriticalSection m_CSRankMgr;
+
+	/** The rank manager that is notified of the name-uuid pairings. May be nullptr. Protected by m_CSRankMgr. */
+	cRankManager * m_RankMgr TSA_GUARDED_BY(m_CSRankMgr);
 
 	/** The thread that periodically updates the stale data in the DB from the Mojang servers. */
 	std::shared_ptr<cUpdateThread> m_UpdateThread;
@@ -200,6 +204,16 @@ protected:
 	/** Updates the stale values in the DB from the Mojang servers. Called from the cUpdateThread, blocks on the HTTPS API calls. */
 	void Update(void);
 } ;  // tolua_export
+
+
+
+
+
+namespace MojangTrustedRootCAs
+{
+	/** Returns the cUrlClient options pinning Mojang's trusted root CA certificates. */
+	const AStringMap & UrlClientOptions();
+}
 
 
 
