@@ -41,7 +41,7 @@ bool cLineBlockTracer::Trace(cWorld & a_World, cBlockTracer::cCallbacks & a_Call
 
 bool cLineBlockTracer::LineOfSightTrace(cWorld & a_World, const Vector3d & a_Start, const Vector3d & a_End, int a_Sight)
 {
-	static class LineOfSightCallbacks:
+	class LineOfSightCallbacks:
 		public cLineBlockTracer::cCallbacks
 	{
 		bool m_IsAirOpaque;
@@ -136,6 +136,23 @@ bool cLineBlockTracer::FirstSolidHitTrace(
 
 bool cLineBlockTracer::Trace(const Vector3d a_Start, const Vector3d a_End)
 {
+	// Reject non-finite or out-of-range coordinates that would overflow int or FloorC or loop indefinitely:
+	static constexpr double MaxTraceCoord = 1e8;
+	auto IsValidCoord = [](const Vector3d & a_Vec)
+	{
+		return (
+			std::isfinite(a_Vec.x) && std::isfinite(a_Vec.y) && std::isfinite(a_Vec.z) &&
+			(std::abs(a_Vec.x) <= MaxTraceCoord) &&
+			(std::abs(a_Vec.y) <= MaxTraceCoord) &&
+			(std::abs(a_Vec.z) <= MaxTraceCoord)
+		);
+	};
+	if (!IsValidCoord(a_Start) || !IsValidCoord(a_End))
+	{
+		m_Callbacks->OnNoMoreHits();
+		return true;
+	}
+
 	// Initialize the member veriables:
 	m_Start = a_Start;
 	m_End = a_End;
@@ -154,6 +171,11 @@ bool cLineBlockTracer::Trace(const Vector3d a_Start, const Vector3d a_End)
 			return true;
 		}
 		FixStartBelowWorld();
+		if (!IsValidCoord(m_Start))
+		{
+			m_Callbacks->OnNoMoreHits();
+			return true;
+		}
 		m_Callbacks->OnIntoWorld(m_Start);
 	}
 	else if (m_Start.y >= cChunkDef::Height)
@@ -164,6 +186,11 @@ bool cLineBlockTracer::Trace(const Vector3d a_Start, const Vector3d a_End)
 			return true;
 		}
 		FixStartAboveWorld();
+		if (!IsValidCoord(m_Start))
+		{
+			m_Callbacks->OnNoMoreHits();
+			return true;
+		}
 		m_Callbacks->OnIntoWorld(m_Start);
 	}
 
@@ -208,7 +235,14 @@ void cLineBlockTracer::FixStartBelowWorld(void)
 
 void cLineBlockTracer::CalcXZIntersection(double a_Y, double & a_IntersectX, double & a_IntersectZ)
 {
-	double Ratio = (m_Start.y - a_Y) / (m_Start.y - m_End.y);
+	const double Denom = m_Start.y - m_End.y;
+	if (std::abs(Denom) < 1e-12)
+	{
+		a_IntersectX = m_Start.x;
+		a_IntersectZ = m_Start.z;
+		return;
+	}
+	double Ratio = (m_Start.y - a_Y) / Denom;
 	a_IntersectX = m_Start.x + (m_End.x - m_Start.x) * Ratio;
 	a_IntersectZ = m_Start.z + (m_End.z - m_Start.z) * Ratio;
 }
@@ -233,7 +267,7 @@ bool cLineBlockTracer::MoveToNextBlock(void)
 	double Coeff = 1;
 	if (std::abs(m_Diff.x) > EPS)
 	{
-		double DestX = (m_Dir.x > 0) ? (m_Current.x + 1) : m_Current.x;
+		double DestX = (m_Dir.x > 0) ? (static_cast<double>(m_Current.x) + 1.0) : static_cast<double>(m_Current.x);
 		double CoeffX = (DestX - m_Start.x) / m_Diff.x;
 		if (CoeffX <= 1)  // We need to include equality for the last block in the trace
 		{
@@ -245,7 +279,7 @@ bool cLineBlockTracer::MoveToNextBlock(void)
 	// If the next XZ wall hit is closer, use it instead:
 	if (std::abs(m_Diff.y) > EPS)
 	{
-		double DestY = (m_Dir.y > 0) ? (m_Current.y + 1) : m_Current.y;
+		double DestY = (m_Dir.y > 0) ? (static_cast<double>(m_Current.y) + 1.0) : static_cast<double>(m_Current.y);
 		double CoeffY = (DestY - m_Start.y) / m_Diff.y;
 		if (CoeffY <= Coeff)  // We need to include equality for the last block in the trace
 		{
@@ -257,7 +291,7 @@ bool cLineBlockTracer::MoveToNextBlock(void)
 	// If the next XY wall hit is closer, use it instead:
 	if (std::abs(m_Diff.z) > EPS)
 	{
-		double DestZ = (m_Dir.z > 0) ? (m_Current.z + 1) : m_Current.z;
+		double DestZ = (m_Dir.z > 0) ? (static_cast<double>(m_Current.z) + 1.0) : static_cast<double>(m_Current.z);
 		double CoeffZ = (DestZ - m_Start.z) / m_Diff.z;
 		if (CoeffZ <= Coeff)  // We need to include equality for the last block in the trace
 		{
@@ -265,12 +299,42 @@ bool cLineBlockTracer::MoveToNextBlock(void)
 		}
 	}
 
-	// Based on the wall hit, adjust the current coords
+	// Based on the wall hit, adjust the current coords (guard against signed int overflow):
 	switch (Direction)
 	{
-		case dirX:    m_Current.x += m_Dir.x; m_CurrentFace = (m_Dir.x > 0) ? BLOCK_FACE_XM : BLOCK_FACE_XP; break;
-		case dirY:    m_Current.y += m_Dir.y; m_CurrentFace = (m_Dir.y > 0) ? BLOCK_FACE_YM : BLOCK_FACE_YP; break;
-		case dirZ:    m_Current.z += m_Dir.z; m_CurrentFace = (m_Dir.z > 0) ? BLOCK_FACE_ZM : BLOCK_FACE_ZP; break;
+		case dirX:
+		{
+			if (((m_Dir.x > 0) && (m_Current.x == std::numeric_limits<int>::max())) ||
+				((m_Dir.x < 0) && (m_Current.x == std::numeric_limits<int>::min())))
+			{
+				return false;
+			}
+			m_Current.x += m_Dir.x;
+			m_CurrentFace = (m_Dir.x > 0) ? BLOCK_FACE_XM : BLOCK_FACE_XP;
+			break;
+		}
+		case dirY:
+		{
+			if (((m_Dir.y > 0) && (m_Current.y == std::numeric_limits<int>::max())) ||
+				((m_Dir.y < 0) && (m_Current.y == std::numeric_limits<int>::min())))
+			{
+				return false;
+			}
+			m_Current.y += m_Dir.y;
+			m_CurrentFace = (m_Dir.y > 0) ? BLOCK_FACE_YM : BLOCK_FACE_YP;
+			break;
+		}
+		case dirZ:
+		{
+			if (((m_Dir.z > 0) && (m_Current.z == std::numeric_limits<int>::max())) ||
+				((m_Dir.z < 0) && (m_Current.z == std::numeric_limits<int>::min())))
+			{
+				return false;
+			}
+			m_Current.z += m_Dir.z;
+			m_CurrentFace = (m_Dir.z > 0) ? BLOCK_FACE_ZM : BLOCK_FACE_ZP;
+			break;
+		}
 		case dirNONE: return false;
 	}
 	return true;

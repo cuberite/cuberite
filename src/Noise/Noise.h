@@ -184,10 +184,19 @@ typedef cOctavedNoise<cRidgedNoise<cCubicNoise>> cRidgedMultiNoise;
 // Inline function definitions:
 // These need to be in the header, otherwise linker error occur in MSVC
 
+#if defined(__clang__)
+	#define CUBERITE_NOISE_HASH_ATTR __attribute__((no_sanitize("unsigned-integer-overflow")))
+#else
+	#define CUBERITE_NOISE_HASH_ATTR
+#endif
+
+CUBERITE_NOISE_HASH_ATTR
 NOISE_DATATYPE cNoise::IntNoise1D(int a_X) const
 {
-	int x = ((a_X * m_Seed) << 13) ^ a_X;
-	return (1 - static_cast<NOISE_DATATYPE>((x * (x * x * 15731 + 789221) + 1376312589) & 0x7fffffff) / 1073741824);
+	UInt32 x = (static_cast<UInt32>(a_X) * static_cast<UInt32>(m_Seed)) << 13;
+	x ^= static_cast<UInt32>(a_X);
+	UInt32 h = (x * (x * x * 15731U + 789221U) + 1376312589U) & 0x7fffffffU;
+	return (1 - static_cast<NOISE_DATATYPE>(h) / 1073741824);
 	// returns a float number in the range of [-1, 1]
 }
 
@@ -195,11 +204,13 @@ NOISE_DATATYPE cNoise::IntNoise1D(int a_X) const
 
 
 
+CUBERITE_NOISE_HASH_ATTR
 NOISE_DATATYPE cNoise::IntNoise2D(int a_X, int a_Y) const
 {
-	int n = a_X + a_Y * 57 + m_Seed * 57 * 57;
+	UInt32 n = static_cast<UInt32>(a_X) + static_cast<UInt32>(a_Y) * 57U + static_cast<UInt32>(m_Seed) * (57U * 57U);
 	n = (n << 13) ^ n;
-	return (1 - static_cast<NOISE_DATATYPE>((n * (n * n * 15731 + 789221) + 1376312589) & 0x7fffffff) / 1073741824);
+	UInt32 h = (n * (n * n * 15731U + 789221U) + 1376312589U) & 0x7fffffffU;
+	return (1 - static_cast<NOISE_DATATYPE>(h) / 1073741824);
 	// returns a float number in the range of [-1, 1]
 }
 
@@ -207,12 +218,14 @@ NOISE_DATATYPE cNoise::IntNoise2D(int a_X, int a_Y) const
 
 
 
+CUBERITE_NOISE_HASH_ATTR
 NOISE_DATATYPE cNoise::IntNoise3D(int a_X, int a_Y, int a_Z) const
 {
-	int n = a_X + a_Y * 57 + a_Z * 57 * 57 + m_Seed * 57 * 57 * 57;
+	UInt32 n = static_cast<UInt32>(a_X) + static_cast<UInt32>(a_Y) * 57U + static_cast<UInt32>(a_Z) * (57U * 57U) + static_cast<UInt32>(m_Seed) * (57U * 57U * 57U);
 	n = (n << 13) ^ n;
+	UInt32 h = (n * (n * n * 15731U + 789221U) + 1376312589U) & 0x7fffffffU;
 	return (static_cast<NOISE_DATATYPE>(1) -
-		static_cast<NOISE_DATATYPE>((n * (n * n * 15731 + 789221) + 1376312589) & 0x7fffffff) / 1073741824.0f
+		static_cast<NOISE_DATATYPE>(h) / 1073741824.0f
 	);
 	// returns a float number in the range of [-1, 1]
 }
@@ -230,33 +243,39 @@ NOISE_DATATYPE cNoise::IntNoise3D(Vector3i a_Pos) const
 
 
 
+CUBERITE_NOISE_HASH_ATTR
 int cNoise::IntNoise1DInt(int a_X) const
 {
-	int x = ((a_X * m_Seed) << 13) ^ a_X;
-	return ((x * (x * x * 15731 + 789221) + 1376312589) & 0x7fffffff);
+	UInt32 x = (static_cast<UInt32>(a_X) * static_cast<UInt32>(m_Seed)) << 13;
+	x ^= static_cast<UInt32>(a_X);
+	return static_cast<int>((x * (x * x * 15731U + 789221U) + 1376312589U) & 0x7fffffffU);
 }
 
 
 
 
 
+CUBERITE_NOISE_HASH_ATTR
 int cNoise::IntNoise2DInt(int a_X, int a_Y) const
 {
-	int n = a_X + a_Y * 57 + m_Seed * 57 * 57;
+	UInt32 n = static_cast<UInt32>(a_X) + static_cast<UInt32>(a_Y) * 57U + static_cast<UInt32>(m_Seed) * (57U * 57U);
 	n = (n << 13) ^ n;
-	return ((n * (n * n * 15731 + 789221) + 1376312589) & 0x7fffffff);
+	return static_cast<int>((n * (n * n * 15731U + 789221U) + 1376312589U) & 0x7fffffffU);
 }
 
 
 
 
 
+CUBERITE_NOISE_HASH_ATTR
 int cNoise::IntNoise3DInt(int a_X, int a_Y, int a_Z) const
 {
-	int n = a_X + a_Y * 57 + a_Z * 57 * 57 + m_Seed * 57 * 57 * 57;
+	UInt32 n = static_cast<UInt32>(a_X) + static_cast<UInt32>(a_Y) * 57U + static_cast<UInt32>(a_Z) * (57U * 57U) + static_cast<UInt32>(m_Seed) * (57U * 57U * 57U);
 	n = (n << 13) ^ n;
-	return ((n * (n * n * 15731 + 789221) + 1376312589) & 0x7fffffff);
+	return static_cast<int>((n * (n * n * 15731U + 789221U) + 1376312589U) & 0x7fffffffU);
 }
+
+#undef CUBERITE_NOISE_HASH_ATTR
 
 
 

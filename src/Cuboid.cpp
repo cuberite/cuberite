@@ -2,6 +2,7 @@
 #include "Globals.h"  // NOTE: MSVC stupidness requires this to be the same across all modules
 
 #include "Cuboid.h"
+#include "FormalKernels.h"
 
 
 
@@ -42,10 +43,7 @@ void cCuboid::Sort(void)
 
 int cCuboid::GetVolume(void) const
 {
-	int DifX = abs(p2.x - p1.x) + 1;
-	int DifY = abs(p2.y - p1.y) + 1;
-	int DifZ = abs(p2.z - p1.z) + 1;
-	return DifX * DifY * DifZ;
+	return FormalKernels::ComputeCuboidVolume(p1.x, p1.y, p1.z, p2.x, p2.y, p2.z);
 }
 
 

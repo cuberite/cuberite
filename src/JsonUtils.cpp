@@ -37,7 +37,18 @@ bool ParseString(const AString & a_JsonStr, Json::Value & a_Root, AString * a_Er
 	std::unique_ptr<Json::CharReader> Reader(Builder.newCharReader());
 
 	const char * Doc = a_JsonStr.data();
-	return Reader->parse(Doc, Doc + a_JsonStr.size(), &a_Root, a_ErrorMsg);
+	try
+	{
+		return Reader->parse(Doc, Doc + a_JsonStr.size(), &a_Root, a_ErrorMsg);
+	}
+	catch (const Json::Exception & Exc)
+	{
+		if (a_ErrorMsg != nullptr)
+		{
+			*a_ErrorMsg = Exc.what();
+		}
+		return false;
+	}
 }
 
 

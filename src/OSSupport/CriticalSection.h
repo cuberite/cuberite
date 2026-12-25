@@ -1,17 +1,35 @@
 
 #pragma once
 
+#if defined(__clang__) && (!defined(SWIG))
+	#define TSA_ATTRIBUTE(x) __attribute__((x))
+#else
+	#define TSA_ATTRIBUTE(x)
+#endif
+
+#define TSA_CAPABILITY(x)             TSA_ATTRIBUTE(capability(x))
+#define TSA_SCOPED_CAPABILITY         TSA_ATTRIBUTE(scoped_lockable)
+#define TSA_GUARDED_BY(x)             TSA_ATTRIBUTE(guarded_by(x))
+#define TSA_PT_GUARDED_BY(x)          TSA_ATTRIBUTE(pt_guarded_by(x))
+#define TSA_REQUIRES(...)             TSA_ATTRIBUTE(requires_capability(__VA_ARGS__))
+#define TSA_ACQUIRE(...)              TSA_ATTRIBUTE(acquire_capability(__VA_ARGS__))
+#define TSA_RELEASE(...)              TSA_ATTRIBUTE(release_capability(__VA_ARGS__))
+#define TSA_EXCLUDES(...)             TSA_ATTRIBUTE(locks_excluded(__VA_ARGS__))
+#define TSA_ACQUIRED_BEFORE(...)      TSA_ATTRIBUTE(acquired_before(__VA_ARGS__))
+#define TSA_ACQUIRED_AFTER(...)       TSA_ATTRIBUTE(acquired_after(__VA_ARGS__))
+#define TSA_NO_THREAD_SAFETY_ANALYSIS TSA_ATTRIBUTE(no_thread_safety_analysis)
 
 
 
 
-class cCriticalSection
+
+class TSA_CAPABILITY("mutex") cCriticalSection
 {
 	friend class cDeadlockDetect;  // Allow the DeadlockDetect to read the internals, so that it may output some statistics
 
 public:
-	void Lock(void);
-	void Unlock(void);
+	void Lock(void) TSA_ACQUIRE();
+	void Unlock(void) TSA_RELEASE();
 
 	cCriticalSection(void);
 
@@ -30,17 +48,12 @@ public:
 private:
 
 	/** Number of times that this CS is currently locked (levels of recursion). Zero if not locked.
-	Note that this value should be considered true only when the CS is locked; without the lock, it is UndefinedBehavior to even read it,
-	but making it std::atomic would impose too much of a runtime penalty.
-	It is only ever read without the lock in the DeadlockDetect, where the server is terminating anyway. */
-	int m_RecursionCount;
+	Atomic with relaxed ordering so DeadlockDetect and IsLocked() can inspect it without data races. */
+	std::atomic<int> m_RecursionCount;
 
 	/** ID of the thread that is currently holding the CS.
-	Note that this value should be considered true only when the CS is locked; without the lock, it is UndefinedBehavior to even read it,
-	but making it std::atomic would impose too much of a runtime penalty.
-	When unlocked, the value stored here has no meaning, it may be an ID of a previous holder, or it could be any garbage.
-	It is only ever read without the lock in the DeadlockDetect, where the server is terminating anyway. */
-	std::thread::id m_OwningThreadID;
+	Atomic with relaxed ordering so DeadlockDetect and IsLockedByCurrentThread() can inspect it without data races. */
+	std::atomic<std::thread::id> m_OwningThreadID;
 
 	std::recursive_mutex m_Mutex;
 };
@@ -49,7 +62,7 @@ private:
 
 
 /** RAII for cCriticalSection - locks the CS on creation, unlocks on destruction */
-class cCSLock
+class TSA_SCOPED_CAPABILITY cCSLock
 {
 	cCriticalSection * m_CS;
 
@@ -59,32 +72,16 @@ class cCSLock
 	bool m_IsLocked;
 
 public:
-	cCSLock(cCriticalSection * a_CS);
-	cCSLock(cCriticalSection & a_CS);
-	~cCSLock();
+	cCSLock(cCriticalSection * a_CS) TSA_ACQUIRE(a_CS);
+	cCSLock(cCriticalSection & a_CS) TSA_ACQUIRE(a_CS);
+	~cCSLock() TSA_RELEASE();
 
 	// Temporarily unlock or re-lock:
-	void Lock(void);
-	void Unlock(void);
+	void Lock(void) TSA_ACQUIRE();
+	void Unlock(void) TSA_RELEASE();
 
 private:
 	DISALLOW_COPY_AND_ASSIGN(cCSLock);
-} ;
-
-
-
-
-
-/** Temporary RAII unlock for a cCSLock. Useful for unlock-wait-relock scenarios */
-class cCSUnlock
-{
-	cCSLock & m_Lock;
-public:
-	cCSUnlock(cCSLock & a_Lock);
-	~cCSUnlock();
-
-private:
-	DISALLOW_COPY_AND_ASSIGN(cCSUnlock);
 } ;
 
 

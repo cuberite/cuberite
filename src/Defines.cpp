@@ -43,7 +43,7 @@ const char * ClickActionToString(int a_ClickAction)
 		case caDblClick:                     return "caDblClick";
 		case caUnknown:                      return "caUnknown";
 	}
-	UNREACHABLE("Unknown click action");
+	return "caUnknown";
 }
 
 
@@ -66,7 +66,7 @@ eBlockFace MirrorBlockFaceY(eBlockFace a_BlockFace)
 			return a_BlockFace;
 		}
 	}
-	UNREACHABLE("Unsupported block face");
+	return BLOCK_FACE_NONE;
 }
 
 
@@ -89,7 +89,7 @@ eBlockFace RotateBlockFaceCCW(eBlockFace a_BlockFace)
 			return a_BlockFace;
 		}
 	}
-	UNREACHABLE("Unsupported block face");
+	return BLOCK_FACE_NONE;
 }
 
 
@@ -111,7 +111,7 @@ eBlockFace RotateBlockFaceCW(eBlockFace a_BlockFace)
 			return a_BlockFace;
 		}
 	}
-	UNREACHABLE("Unsupported block face");
+	return BLOCK_FACE_NONE;
 }
 
 
@@ -130,7 +130,7 @@ eBlockFace ReverseBlockFace(eBlockFace  a_BlockFace)
 		case BLOCK_FACE_ZM:   return BLOCK_FACE_ZP;
 		case BLOCK_FACE_NONE: return a_BlockFace;
 	}
-	UNREACHABLE("Unsupported block face");
+	return BLOCK_FACE_NONE;
 }
 
 
@@ -150,7 +150,7 @@ AString BlockFaceToString(eBlockFace a_BlockFace)
 		case BLOCK_FACE_ZP: return "BLOCK_FACE_ZP";
 		case BLOCK_FACE_NONE: return "BLOCK_FACE_NONE";
 	}
-	UNREACHABLE("Unsupported block face");
+	return "BLOCK_FACE_NONE";
 }
 
 
@@ -197,8 +197,12 @@ eDimension StringToDimension(const AString & a_DimensionString)
 	int res;
 	if (StringToInteger(a_DimensionString, res))
 	{
-		// It was a valid number
-		return static_cast<eDimension>(res);
+		if ((res == dimNether) || (res == dimOverworld) || (res == dimEnd))
+		{
+			return static_cast<eDimension>(res);
+		}
+		LOGWARNING("Unknown dimension: \"%s\". Setting to Overworld", a_DimensionString.c_str());
+		return dimOverworld;
 	}
 
 	// Decode using a built-in map:
@@ -290,7 +294,7 @@ AString DamageTypeToString(eDamageType a_DamageType)
 		case dtSuffocating:     return "dtSuffocation";
 		case dtExplosion:       return "dtExplosion";
 	}
-	UNREACHABLE("Unsupported damage type");
+	return "dtUnknown";
 }
 
 
@@ -301,10 +305,13 @@ eDamageType StringToDamageType(const AString & a_DamageTypeString)
 {
 	// First try decoding as a number:
 	int res;
-	if (!StringToInteger(a_DamageTypeString, res))
+	if (StringToInteger(a_DamageTypeString, res))
 	{
-		// It was a valid number
-		return static_cast<eDamageType>(res);
+		if ((res >= dtAttack) && (res <= dtEnvironment))
+		{
+			return static_cast<eDamageType>(res);
+		}
+		return dtAttack;
 	}
 
 	// Decode using a built-in map:
@@ -401,10 +408,10 @@ Vector3i AddFaceDirection(const Vector3i a_Position, const eBlockFace a_BlockFac
 		case BLOCK_FACE_ZP: return a_Position.addedZ(+Offset);
 		case BLOCK_FACE_XP: return a_Position.addedX(+Offset);
 		case BLOCK_FACE_XM: return a_Position.addedX(-Offset);
-		case BLOCK_FACE_NONE: break;
+		case BLOCK_FACE_NONE: return a_Position;
 	}
 
-	UNREACHABLE("Unsupported block face");
+	return a_Position;
 }
 
 

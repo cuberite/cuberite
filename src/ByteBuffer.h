@@ -88,16 +88,30 @@ public:
 	bool ReadXZYPosition64  (Vector3i & a_Position);
 	bool ReadUUID           (cUUID & a_Value);
 
-	/** Reads VarInt, assigns it to anything that can be assigned from an UInt64 (unsigned short, char, Byte, double, ...) */
+	/** Reads VarInt, dispatching to ReadVarInt32 for <= 32-bit targets (avoiding silent 64-bit truncation)
+	and ReadVarInt64 for wider targets. */
 	template <typename T> bool ReadVarInt(T & a_Value)
 	{
-		UInt64 v;
-		bool res = ReadVarInt64(v);
-		if (res)
+		if constexpr (sizeof(T) <= sizeof(UInt32))
 		{
-			a_Value = static_cast<T>(v);
+			UInt32 v;
+			bool res = ReadVarInt32(v);
+			if (res)
+			{
+				a_Value = static_cast<T>(v);
+			}
+			return res;
 		}
-		return res;
+		else
+		{
+			UInt64 v;
+			bool res = ReadVarInt64(v);
+			if (res)
+			{
+				a_Value = static_cast<T>(v);
+			}
+			return res;
+		}
 	}
 
 	// Write the specified datatype; return true if successfully written

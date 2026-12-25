@@ -60,7 +60,7 @@ protected:
 
 	/** CriticalSections that are tracked (their status output on deadlock).
 	Protected against multithreaded access by m_CS. */
-	std::vector<std::pair<cCriticalSection *, AString>> m_TrackedCriticalSections;
+	std::vector<std::pair<cCriticalSection *, AString>> m_TrackedCriticalSections TSA_GUARDED_BY(m_CS);
 
 	WorldAges m_WorldAges;
 
