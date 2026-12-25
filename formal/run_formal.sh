@@ -13,7 +13,7 @@ trap 'rm -rf "$WORK_TMP"' EXIT
 
 echo "=== [1/2] TLA+ Model Checking (TLC) ==="
 if [ -f "$TLA2TOOLS" ] && command -v java >/dev/null 2>&1; then
-	for model in GlobalLockOrder ClientHandleLifecycle AsyncIOTeardown EntityOwnershipTeardown ProtocolStateMachine; do
+	for model in GlobalLockOrder ClientHandleLifecycle AsyncIOTeardown EntityOwnershipTeardown ProtocolStateMachine ItemNonDuplication; do
 		echo "--- TLC: ${model}_buggy.cfg (expect violation) ---"
 		if java -XX:+UseParallelGC -cp "$TLA2TOOLS" tlc2.TLC -noGenerateSpecTE -workers auto -metadir "$WORK_TMP/${model}_buggy" -config "$TLA_DIR/${model}_buggy.cfg" "$TLA_DIR/${model}.tla" >/dev/null 2>&1; then
 			echo "ERROR: ${model}_buggy.cfg unexpectedly PASSED (failed to catch pre-fix bug!)"
@@ -35,6 +35,8 @@ if command -v esbmc >/dev/null 2>&1; then
 		echo "--- ESBMC: $harness ---"
 		esbmc "$BMC_DIR/$harness" --overflow-check --unwind 25 --timeout 60 | tail -n 5
 	done
+	echo "--- ESBMC: bmc_item_conservation.cpp (--z3 --ir) ---"
+	esbmc "$BMC_DIR/bmc_item_conservation.cpp" --z3 --ir --overflow-check --unwind 25 --timeout 60 | tail -n 5
 	echo "--- ESBMC: bmc_byte_angle.cpp (--floatbv) ---"
 	esbmc "$BMC_DIR/bmc_byte_angle.cpp" --overflow-check --floatbv --unwind 12 --timeout 60 | tail -n 5
 	echo "--- ESBMC: bmc_blockarea_math.cpp (verify_setsize_index, --z3 --ir) ---"

@@ -476,8 +476,10 @@ target_link_libraries(FuzzRoundTrip PRIVATE CuberiteWorldFuzzLib jsoncpp_static)
 # 23. Stateful UI window & inventory item-conservation fuzzer (drives real src/UI/Window.cpp + cSlotArea + cItemGrid):
 add_cuberite_fuzzer(FuzzInventoryConservation
 	FuzzInventoryConservation.cpp
+	${PROJECT_SOURCE_DIR}/src/ItemLedger.cpp
 	${PROJECT_SOURCE_DIR}/src/UI/Window.cpp
 )
+target_compile_definitions(FuzzInventoryConservation PRIVATE CUBERITE_ENABLE_ITEM_LEDGER=1)
 target_link_libraries(FuzzInventoryConservation PRIVATE CuberiteProtocolFuzzLib)
 
 # 24. Differential HTTP/1.1 fuzzer (cHTTPMessageParser vs built-in strict RFC 9112 oracle + streaming invariance;

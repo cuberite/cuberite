@@ -188,3 +188,55 @@ rules:
     pattern-either:
       - pattern: eSslAuthMode::None
       - pattern: MBEDTLS_SSL_VERIFY_NONE
+
+  - id: cuberite-no-hopper-pickup-destroy-without-mark-collected
+    message: >
+      Destroying a cPickup after copying its item in cHopperEntity without calling MarkCollected()
+      first allows a second hopper or player in the same tick to duplicate the stack.
+    languages: [cpp]
+    severity: ERROR
+    paths:
+      include:
+        - src/BlockEntities/HopperEntity.cpp
+    patterns:
+      - pattern: |
+          $PICKUP.Destroy();
+      - pattern-not-inside: |
+          $PICKUP.MarkCollected();
+          ...
+          $PICKUP.Destroy();
+
+  - id: cuberite-no-raw-item-mutation-outside-tcb
+    message: >
+      Direct slot mutation outside verified ItemTransferKernels / ItemLedger::cScopedTransaction
+      risks violating strict item conservation (duplication or silent item loss). Route transfers
+      through ItemTransferKernels + ItemLedger::cScopedTransaction or explicit Mint/Burn/Transform.
+    languages: [cpp]
+    severity: WARNING
+    paths:
+      include:
+        - src/UI/**
+        - src/BlockEntities/**
+        - src/Entities/Pickup.cpp
+    pattern-either:
+      - pattern: $GRID.SetSlot(...)
+      - pattern: $GRID.EmptySlot(...)
+      - pattern: $GRID.Clear()
+      - pattern: $GRID.ChangeSlotCount(...)
+
+  - id: cuberite-no-unsafe-legacy-item-escape
+    message: >
+      UnsafeLegacyMutableAccess() is restricted exclusively to backward-compatible ToLua plugin shims
+      (Pickup.h, Player.h, ItemGrid.cpp). C++ code must use cOwnedItem linear methods or
+      ItemTransferKernels templates to guarantee compile-time non-duplication.
+    languages: [cpp]
+    severity: ERROR
+    paths:
+      include:
+        - src/**
+      exclude:
+        - src/OwnedItem.h
+        - src/Entities/Pickup.h
+        - src/Entities/Player.h
+        - src/ItemGrid.cpp
+    pattern: $OBJ.UnsafeLegacyMutableAccess()

@@ -128,17 +128,14 @@ void cPlayer::TossHeldItem(char a_Amount)
 	{
 		return;
 	}
-	const int DropCount = std::min<int>(a_Amount, m_DraggingItem.m_ItemCount);
-	cItem Dropped(m_DraggingItem);
-	Dropped.m_ItemCount = static_cast<char>(DropCount);
-	if (g_ActiveTossedLedger != nullptr)
+	cOwnedItem SplitItem = m_DraggingItem.Split(static_cast<int32_t>(a_Amount));
+	if (!SplitItem.IsEmpty())
 	{
-		AddToLedger(*g_ActiveTossedLedger, Dropped, 1);
-	}
-	m_DraggingItem.m_ItemCount = static_cast<char>(m_DraggingItem.m_ItemCount - DropCount);
-	if (m_DraggingItem.m_ItemCount <= 0)
-	{
-		m_DraggingItem.Empty();
+		cItem Dropped = cOwnedItem::ReleaseToLegacy(std::move(SplitItem));
+		if (g_ActiveTossedLedger != nullptr)
+		{
+			AddToLedger(*g_ActiveTossedLedger, Dropped, 1);
+		}
 	}
 }
 
@@ -578,6 +575,11 @@ public:
 	virtual bool CanAcceptPlayerPlacement(int a_SlotNum) const override
 	{
 		return (a_SlotNum != 0);
+	}
+
+	virtual bool IsSlotReadOnly(int a_SlotNum) const override
+	{
+		return (a_SlotNum == 0);
 	}
 
 	// Real output-only slot areas (cSlotAreaCrafting slot 0 / cSlotAreaAnvil slot 2 / cSlotAreaFurnace slot 2)

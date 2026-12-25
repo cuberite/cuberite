@@ -20,6 +20,7 @@ Each model ships with two configurations:
 | `AsyncIOTeardown.tla` | `cTCPLinkImpl` (`m_CS`, `m_CSTls`, `Shutdown`/`Close`, `WriteCallback` drain) + `cUDPEndpointImpl` (`m_CS`, `weak_ptr` vs raw FD async DNS lookup) | `NoConcurrentTlsContextRace`, `NoConcurrentSelfPtrRace`, `NoLostShutdown`, `NoUdpFdUseAfterClose`, `NoHandshakeDuringTeardown` |
 | `EntityOwnershipTeardown.tla` | `cWorld` / `cChunkMap` entity & block-entity ownership (`Destroy` -> `OnRemoveFromWorld` -> `Free`) and cross-entity pointers (`m_Attachee`, `m_Spectating`, `m_LovePartner`, `m_OpenedBy`) | `NoDoubleDestroyQueue`, `NoDanglingCrossPointer`, `NoUseAfterRemoveInTick`, `CleanTerminalState`, `CHECK_DEADLOCK TRUE` |
 | `ProtocolStateMachine.tla` | Minecraft handshake/login/encryption/compression/Forge FML\|HS/Play state machine & `cPacketizer` overflow framing | `NoPreAuthPlayPacket`, `ForgePhaseOrderInvariant`, `StrictCryptoBarrier`, `StrictCompressionBarrier`, `NoPartialPacketDesync`, `PlayRequiresAuthAndPlayer`, `CHECK_DEADLOCK TRUE` |
+| `ItemNonDuplication.tla` | Strict in-memory survival item conservation outside explicit Sources (`mintedItems`) and Sinks (`burnedItems`) across players, shared breakable/explodable chests, horse/minecart death + open window, competing hoppers, world pickups, enchanting tables, crafting output paint/double-click, player disconnect, and Lua hooks (`HOOK_HOPPER_PULLING_ITEM`, `HOOK_HOPPER_PUSHING_ITEM`) | `NoNegativeCounts`, `NoItemDuplication`, `ExactConservation`, `NoStaleEnchantOption`, `NoWriteToReadOnlyOutput`, `CHECK_DEADLOCK TRUE` |
 
 ---
 
@@ -38,6 +39,7 @@ Harnesses include [`src/FormalKernels.h`](../src/FormalKernels.h) directly and r
 | `bmc_chunk_bitpack.cpp` | `FormalKernels::ChunkSectionLongCount`, `PackChunkSectionStep`, `UnpackChunkSectionEntry` across 64-bit word boundaries (`BitsPerEntry` 4..14) |
 | `bmc_protocol_framing.cpp` | `FormalKernels::CheckCompressedPacketBounds` (`PacketLen`, `NumBytesRead`, `UncompressedSize <= 2 MiB`) |
 | `bmc_byte_angle.cpp` | `FormalKernels::ToByteAngle` (`--floatbv`) UB-freedom for all IEEE-754 doubles (including `NaN`, `+/-Inf`, extremes) |
+| `bmc_item_conservation.cpp` | Zero-copy templated `ItemTransferKernels` directly instantiated by production (`SlotArea`, `Window`, `HopperEntity`, `Pickup`, `OwnedItem`) — 12 ESBMC proofs (`TransferMove`, `TransferSwap`, `TransferDistributePaint`, `TransferPickupClaim`, `ValidateEnchantTransaction`, `TransferShiftClick`, `TransferDoubleClick`, `TransferHopperPush`, `TransferTransform`, `TransferNumberSwap`, `TransferAnvilShiftClick`, `TransferRightClickHalf`) |
 
 ---
 
