@@ -44,6 +44,30 @@ void SetForbidCreativeInventory(bool a_Forbid);
 bool WasForgeHookCalled();
 bool WasFinishAuthCalled();
 
+/** Differential verification hooks: capture outbound wire bytes, packet errors, and decoded fields. */
+struct ProtocolTrace
+{
+	ContiguousByteBuffer OutboundBytes;
+	size_t PacketUnknownCount = 0;
+	size_t PacketErrorCount = 0;
+	size_t KickCount = 0;
+	bool SawKeepAlive = false;
+	UInt32 LastKeepAliveID = 0;
+	bool SawChat = false;
+	AString LastChat;
+	bool SawMove = false;
+	Vector3d LastMovePos;
+	bool SawLook = false;
+	float LastYaw = 0.0f;
+	float LastPitch = 0.0f;
+	bool SawSlotSelect = false;
+	Int16 LastSlotSelected = 0;
+};
+
+void EnableTrace(bool a_Enable);
+void ResetTrace();
+const ProtocolTrace & GetTrace();
+
 /** RAII guard that binds and clears the active protocol pointer. */
 class cScopedProtocol final
 {
