@@ -584,18 +584,36 @@ bool cProtocol_1_13::HandlePacket(cByteBuffer & a_ByteBuffer, UInt32 a_PacketTyp
 	}
 
 	// Game
+	if (m_Client->GetPlayer() == nullptr)
+	{
+		// During Forge handshake before the player has spawned, only accept KeepAlive and PluginMessage:
+		switch (a_PacketType)
+		{
+			case 0x0a: HandlePacketPluginMessage(a_ByteBuffer); return true;
+			case 0x0e: HandlePacketKeepAlive    (a_ByteBuffer); return true;
+			default:
+			{
+				a_ByteBuffer.SkipRead(a_ByteBuffer.GetReadableSpace());
+				return true;
+			}
+		}
+	}
+
 	switch (a_PacketType)
 	{
 		case 0x00: HandleConfirmTeleport(a_ByteBuffer); return true;
-		case 0x05: HandlePacketTabComplete(a_ByteBuffer); return true;
+		case 0x01: a_ByteBuffer.SkipRead(a_ByteBuffer.GetReadableSpace()); return true;  // Query Block NBT - not yet implemented
 		case 0x02: HandlePacketChatMessage(a_ByteBuffer); return true;
 		case 0x03: HandlePacketClientStatus(a_ByteBuffer); return true;
 		case 0x04: HandlePacketClientSettings(a_ByteBuffer); return true;
-		case 0x06: break;  // Confirm transaction - not used in Cuberite
+		case 0x05: HandlePacketTabComplete(a_ByteBuffer); return true;
+		case 0x06: a_ByteBuffer.SkipRead(a_ByteBuffer.GetReadableSpace()); return true;  // Confirm transaction - not used in Cuberite
 		case 0x07: HandlePacketEnchantItem(a_ByteBuffer); return true;
 		case 0x08: HandlePacketWindowClick(a_ByteBuffer); return true;
 		case 0x09: HandlePacketWindowClose(a_ByteBuffer); return true;
 		case 0x0a: HandlePacketPluginMessage(a_ByteBuffer); return true;
+		case 0x0b: a_ByteBuffer.SkipRead(a_ByteBuffer.GetReadableSpace()); return true;  // Edit Book - not yet implemented
+		case 0x0c: a_ByteBuffer.SkipRead(a_ByteBuffer.GetReadableSpace()); return true;  // Query Entity NBT - not yet implemented
 		case 0x0d: HandlePacketUseEntity(a_ByteBuffer); return true;
 		case 0x0e: HandlePacketKeepAlive(a_ByteBuffer); return true;
 		case 0x0f: HandlePacketPlayer(a_ByteBuffer); return true;
@@ -604,19 +622,23 @@ bool cProtocol_1_13::HandlePacket(cByteBuffer & a_ByteBuffer, UInt32 a_PacketTyp
 		case 0x12: HandlePacketPlayerLook(a_ByteBuffer); return true;
 		case 0x13: HandlePacketVehicleMove(a_ByteBuffer); return true;
 		case 0x14: HandlePacketBoatSteer(a_ByteBuffer); return true;
-		case 0x15: break;  // Pick item - not yet implemented
-		case 0x16: break;  // Craft Recipe Request - not yet implemented
+		case 0x15: a_ByteBuffer.SkipRead(a_ByteBuffer.GetReadableSpace()); return true;  // Pick item - not yet implemented
+		case 0x16: a_ByteBuffer.SkipRead(a_ByteBuffer.GetReadableSpace()); return true;  // Craft Recipe Request - not yet implemented
 		case 0x17: HandlePacketPlayerAbilities(a_ByteBuffer); return true;
 		case 0x18: HandlePacketBlockDig(a_ByteBuffer); return true;
 		case 0x19: HandlePacketEntityAction(a_ByteBuffer); return true;
 		case 0x1a: HandlePacketSteerVehicle(a_ByteBuffer); return true;
 		case 0x1b: HandlePacketCraftingBookData(a_ByteBuffer); return true;
 		case 0x1c: HandlePacketNameItem(a_ByteBuffer); return true;
-		case 0x1d: break;  // Resource pack status - not yet implemented
+		case 0x1d: a_ByteBuffer.SkipRead(a_ByteBuffer.GetReadableSpace()); return true;  // Resource pack status - not yet implemented
 		case 0x1e: HandlePacketAdvancementTab(a_ByteBuffer); return true;
+		case 0x1f: a_ByteBuffer.SkipRead(a_ByteBuffer.GetReadableSpace()); return true;  // Select Trade - not yet implemented
 		case 0x20: HandlePacketSetBeaconEffect(a_ByteBuffer); return true;
 		case 0x21: HandlePacketSlotSelect(a_ByteBuffer); return true;
+		case 0x22: a_ByteBuffer.SkipRead(a_ByteBuffer.GetReadableSpace()); return true;  // Update Command Block - not yet implemented
+		case 0x23: a_ByteBuffer.SkipRead(a_ByteBuffer.GetReadableSpace()); return true;  // Update Command Block Minecart - not yet implemented
 		case 0x24: HandlePacketCreativeInventoryAction(a_ByteBuffer); return true;
+		case 0x25: a_ByteBuffer.SkipRead(a_ByteBuffer.GetReadableSpace()); return true;  // Update Structure Block - not yet implemented
 		case 0x26: HandlePacketUpdateSign(a_ByteBuffer); return true;
 		case 0x27: HandlePacketAnimation(a_ByteBuffer); return true;
 		case 0x28: HandlePacketSpectate(a_ByteBuffer); return true;
@@ -624,7 +646,9 @@ bool cProtocol_1_13::HandlePacket(cByteBuffer & a_ByteBuffer, UInt32 a_PacketTyp
 		case 0x2a: HandlePacketUseItem(a_ByteBuffer); return true;
 	}
 
-	return Super::HandlePacket(a_ByteBuffer, a_PacketType);
+	// Do not fall through to 1.12.1 packet IDs, which have a different wire mapping:
+	m_Client->PacketUnknown(a_PacketType);
+	return false;
 }
 
 
@@ -648,8 +672,8 @@ void cProtocol_1_13::HandlePacketPluginMessage(cByteBuffer & a_ByteBuffer)
 
 	const auto & [Namespace, Channel] = NamespaceSerializer::SplitNamespacedID(NamespacedChannel);
 
-	// If the plugin channel is recognized vanilla, handle it directly:
-	if (Namespace == NamespaceSerializer::Namespace::Minecraft)
+	// If the plugin channel is a handled vanilla channel, handle it directly:
+	if ((Namespace == NamespaceSerializer::Namespace::Minecraft) && (Channel == "brand"))
 	{
 		HandleVanillaPluginMessage(a_ByteBuffer, Channel);
 		return;
@@ -685,7 +709,10 @@ void cProtocol_1_13::HandleVanillaPluginMessage(cByteBuffer & a_ByteBuffer, cons
 
 		m_Client->SetClientBrand(Brand);
 		m_Client->SendPluginMessage("brand", "\x08""Cuberite");  // Send back our brand, including the length.
+		return;
 	}
+
+	a_ByteBuffer.SkipRead(a_ByteBuffer.GetReadableSpace());
 }
 
 
@@ -695,11 +722,11 @@ void cProtocol_1_13::HandleVanillaPluginMessage(cByteBuffer & a_ByteBuffer, cons
 bool cProtocol_1_13::ReadItem(cByteBuffer & a_ByteBuffer, cItem & a_Item, size_t a_KeepRemainingBytes) const
 {
 	HANDLE_PACKET_READ(a_ByteBuffer, ReadBEInt16, Int16, ItemID);
-	if (ItemID == -1)
+	if (ItemID < 0)
 	{
-		// The item is empty, no more data follows
+		// The item is empty (-1) or invalid (< -1), no more data follows
 		a_Item.Empty();
-		return true;
+		return (ItemID == -1);
 	}
 
 	const auto Translated = GetItemFromProtocolID(ToUnsigned(ItemID));
@@ -711,6 +738,11 @@ bool cProtocol_1_13::ReadItem(cByteBuffer & a_ByteBuffer, cItem & a_Item, size_t
 	if (ItemCount <= 0)
 	{
 		a_Item.Empty();
+	}
+
+	if (a_ByteBuffer.GetReadableSpace() < a_KeepRemainingBytes)
+	{
+		return false;
 	}
 
 	ContiguousByteBuffer Metadata;
@@ -1538,6 +1570,11 @@ bool cProtocol_1_13_2::ReadItem(cByteBuffer & a_ByteBuffer, cItem & a_Item, size
 	if (ItemCount <= 0)
 	{
 		a_Item.Empty();
+	}
+
+	if (a_ByteBuffer.GetReadableSpace() < a_KeepRemainingBytes)
+	{
+		return false;
 	}
 
 	ContiguousByteBuffer Metadata;

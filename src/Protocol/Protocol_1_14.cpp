@@ -938,43 +938,76 @@ bool cProtocol_1_14::HandlePacket(cByteBuffer & a_ByteBuffer, UInt32 a_PacketTyp
 	}
 
 	// Game
+	if (m_Client->GetPlayer() == nullptr)
+	{
+		// During Forge handshake before the player has spawned, only accept KeepAlive and PluginMessage:
+		switch (a_PacketType)
+		{
+			case 0x0B: HandlePacketPluginMessage(a_ByteBuffer); return true;
+			case 0x0F: HandlePacketKeepAlive    (a_ByteBuffer); return true;
+			default:
+			{
+				a_ByteBuffer.SkipRead(a_ByteBuffer.GetReadableSpace());
+				return true;
+			}
+		}
+	}
+
 	switch (a_PacketType)
 	{
+		case 0x00: HandleConfirmTeleport(a_ByteBuffer); return true;
+		case 0x01: a_ByteBuffer.SkipRead(a_ByteBuffer.GetReadableSpace()); return true;  // Query Block NBT - not yet implemented
+		case 0x02: a_ByteBuffer.SkipRead(a_ByteBuffer.GetReadableSpace()); return true;  // Set Difficulty - not yet implemented
 		case 0x03: HandlePacketChatMessage(a_ByteBuffer); return true;
 		case 0x04: HandlePacketClientStatus(a_ByteBuffer); return true;
 		case 0x05: HandlePacketClientSettings(a_ByteBuffer); return true;
 		case 0x06: HandlePacketTabComplete(a_ByteBuffer); return true;
-		case 0x07: break;  // Confirm transaction - not used in Cuberite
+		case 0x07: a_ByteBuffer.SkipRead(a_ByteBuffer.GetReadableSpace()); return true;  // Confirm transaction - not used in Cuberite
 		case 0x08: HandlePacketEnchantItem(a_ByteBuffer); return true;
 		case 0x09: HandlePacketWindowClick(a_ByteBuffer); return true;
 		case 0x0A: HandlePacketWindowClose(a_ByteBuffer); return true;
 		case 0x0B: HandlePacketPluginMessage(a_ByteBuffer); return true;
+		case 0x0C: a_ByteBuffer.SkipRead(a_ByteBuffer.GetReadableSpace()); return true;  // Edit Book - not yet implemented
+		case 0x0D: a_ByteBuffer.SkipRead(a_ByteBuffer.GetReadableSpace()); return true;  // Query Entity NBT - not yet implemented
 		case 0x0E: HandlePacketUseEntity(a_ByteBuffer); return true;
 		case 0x0F: HandlePacketKeepAlive(a_ByteBuffer); return true;
+		case 0x10: a_ByteBuffer.SkipRead(a_ByteBuffer.GetReadableSpace()); return true;  // Lock Difficulty - not yet implemented
 		case 0x11: HandlePacketPlayerPos(a_ByteBuffer); return true;
 		case 0x12: HandlePacketPlayerPosLook(a_ByteBuffer); return true;
 		case 0x13: HandlePacketPlayerLook(a_ByteBuffer); return true;
 		case 0x14: HandlePacketPlayer(a_ByteBuffer); return true;
 		case 0x15: HandlePacketVehicleMove(a_ByteBuffer); return true;
 		case 0x16: HandlePacketBoatSteer(a_ByteBuffer); return true;
+		case 0x17: a_ByteBuffer.SkipRead(a_ByteBuffer.GetReadableSpace()); return true;  // Pick Item - not yet implemented
 		case 0x18: HandleCraftRecipe(a_ByteBuffer); return true;
 		case 0x19: HandlePacketPlayerAbilities(a_ByteBuffer); return true;
 		case 0x1A: HandlePacketBlockDig(a_ByteBuffer); return true;
+		case 0x1B: HandlePacketEntityAction(a_ByteBuffer); return true;
 		case 0x1C: HandlePacketSteerVehicle(a_ByteBuffer); return true;
 		case 0x1D: HandlePacketCraftingBookData(a_ByteBuffer); return true;
 		case 0x1E: HandlePacketNameItem(a_ByteBuffer); return true;
 		case 0x1F: HandlePacketResourcePackStatus(a_ByteBuffer); return true;
 		case 0x20: HandlePacketAdvancementTab(a_ByteBuffer); return true;
+		case 0x21: a_ByteBuffer.SkipRead(a_ByteBuffer.GetReadableSpace()); return true;  // Select Trade - not yet implemented
 		case 0x22: HandlePacketSetBeaconEffect(a_ByteBuffer); return true;
 		case 0x23: HandlePacketSlotSelect(a_ByteBuffer); return true;
+		case 0x24: a_ByteBuffer.SkipRead(a_ByteBuffer.GetReadableSpace()); return true;  // Update Command Block - not yet implemented
+		case 0x25: a_ByteBuffer.SkipRead(a_ByteBuffer.GetReadableSpace()); return true;  // Update Command Block Minecart - not yet implemented
 		case 0x26: HandlePacketCreativeInventoryAction(a_ByteBuffer); return true;
+		case 0x27: a_ByteBuffer.SkipRead(a_ByteBuffer.GetReadableSpace()); return true;  // Update Jigsaw Block - not yet implemented
+		case 0x28: a_ByteBuffer.SkipRead(a_ByteBuffer.GetReadableSpace()); return true;  // Update Structure Block - not yet implemented
+		case 0x29: HandlePacketUpdateSign(a_ByteBuffer); return true;
+		case 0x2A: HandlePacketAnimation(a_ByteBuffer); return true;
+		case 0x2B: HandlePacketSpectate(a_ByteBuffer); return true;
 		case 0x2C: HandlePacketBlockPlace(a_ByteBuffer); return true;
 		case 0x2D: HandlePacketUseItem(a_ByteBuffer); return true;
 
 		default: break;
 	}
 
-	return Super::HandlePacket(a_ByteBuffer, a_PacketType);
+	// Do not fall through to 1.13 packet IDs, which have a different wire mapping:
+	m_Client->PacketUnknown(a_PacketType);
+	return false;
 }
 
 
@@ -1015,7 +1048,20 @@ void cProtocol_1_14::HandlePacketBlockPlace(cByteBuffer & a_ByteBuffer)
 	HANDLE_READ(a_ByteBuffer, ReadBEFloat, float, CursorZ);
 	HANDLE_READ(a_ByteBuffer, ReadBool, bool, InsideBlock);
 
-	m_Client->HandleRightClick({BlockX, BlockY, BlockZ}, FaceIntToBlockFace(Face), {FloorC(CursorX * 16), FloorC(CursorY * 16), FloorC(CursorZ * 16)}, Hand == 0);
+	if (!IsFiniteFloat(CursorX) || !IsFiniteFloat(CursorY) || !IsFiniteFloat(CursorZ))
+	{
+		return;
+	}
+
+	m_Client->HandleRightClick(
+		{BlockX, BlockY, BlockZ}, FaceIntToBlockFace(Face),
+		{
+			FloorC(std::clamp(CursorX, 0.0f, 1.0f) * 16),
+			FloorC(std::clamp(CursorY, 0.0f, 1.0f) * 16),
+			FloorC(std::clamp(CursorZ, 0.0f, 1.0f) * 16)
+		},
+		Hand == 0
+	);
 }
 
 
@@ -1024,6 +1070,20 @@ void cProtocol_1_14::HandlePacketBlockPlace(cByteBuffer & a_ByteBuffer)
 
 void cProtocol_1_14::HandlePacketUpdateSign(cByteBuffer & a_ByteBuffer)
 {
+	int BlockX, BlockY, BlockZ;
+	if (!a_ByteBuffer.ReadXZYPosition64(BlockX, BlockY, BlockZ))
+	{
+		return;
+	}
+
+	AString Lines[4];
+	for (int i = 0; i < 4; i++)
+	{
+		HANDLE_READ(a_ByteBuffer, ReadVarUTF8String, AString, Line);
+		Lines[i] = Line;
+	}
+
+	m_Client->HandleUpdateSign({BlockX, BlockY, BlockZ}, Lines[0], Lines[1], Lines[2], Lines[3]);
 }
 
 

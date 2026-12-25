@@ -43,7 +43,7 @@ constexpr char DEFAULT_UUID_TO_PROFILE_ADDRESS[] = "/session/minecraft/profile/%
 namespace MojangTrustedRootCAs
 {
 	/** Returns the Options that should be used for cUrlClient queries to the Mojang APIs. */
-	static const AStringMap & UrlClientOptions()
+	const AStringMap & UrlClientOptions()
 	{
 		static const AString CertString =
 			// DigiCert Global Root CA (sessionserver.mojang.com, api.mojang.com)
@@ -147,12 +147,19 @@ cMojangAPI::sProfile::sProfile(
 	for (Json::UInt i = 0; i < Size; i++)
 	{
 		const Json::Value & Prop = a_Properties[i];
-		if (Prop.get("name", "").asString() != "textures")
+		if (!Prop.isObject())
 		{
 			continue;
 		}
-		m_Textures = Prop.get("value", "").asString();
-		m_TexturesSignature = Prop.get("signature", "").asString();
+		const auto & NameVal = Prop["name"];
+		if (!NameVal.isString() || (NameVal.asString() != "textures"))
+		{
+			continue;
+		}
+		const auto & ValueVal = Prop["value"];
+		const auto & SigVal = Prop["signature"];
+		m_Textures = ValueVal.isString() ? ValueVal.asString() : "";
+		m_TexturesSignature = SigVal.isString() ? SigVal.asString() : "";
 		break;
 	}  // for i - Properties[]
 }
@@ -412,8 +419,14 @@ void cMojangAPI::LoadCachesFromDisk(void)
 					continue;  // Invalid UUID
 				}
 
-				m_NameToUUID[StrToLower(PlayerName)] = sProfile(PlayerName, UUID, "", "", DateTime);
-				m_UUIDToName[UUID] = sProfile(PlayerName, UUID, "", "", DateTime);
+				{
+					cCSLock Lock(m_CSNameToUUID);
+					m_NameToUUID[StrToLower(PlayerName)] = sProfile(PlayerName, UUID, "", "", DateTime);
+				}
+				{
+					cCSLock Lock(m_CSUUIDToName);
+					m_UUIDToName[UUID] = sProfile(PlayerName, UUID, "", "", DateTime);
+				}
 			}
 		}
 		{
@@ -423,7 +436,7 @@ void cMojangAPI::LoadCachesFromDisk(void)
 				AString PlayerName        = stmt.getColumn(0).getString();
 				AString StringUUID        = stmt.getColumn(1).getString();
 				AString Textures          = stmt.getColumn(2).getString();
-				AString TexturesSignature = stmt.getColumn(2).getString();
+				AString TexturesSignature = stmt.getColumn(3).getString();
 				Int64 DateTime            = stmt.getColumn(4).getInt64();
 
 				cUUID UUID;
@@ -432,6 +445,7 @@ void cMojangAPI::LoadCachesFromDisk(void)
 					continue;  // Invalid UUID
 				}
 
+				cCSLock Lock(m_CSUUIDToProfile);
 				m_UUIDToProfile[UUID] = sProfile(PlayerName, UUID, Textures, TexturesSignature, DateTime);
 			}
 		}
@@ -576,10 +590,20 @@ void cMojangAPI::QueryNamesToUUIDs(AStringVector & a_NamesToQuery)
 			cCSLock Lock(m_CSNameToUUID);
 			for (Json::Value::UInt idx = 0; idx < JsonCount; ++idx)
 			{
-				Json::Value & Val = root[idx];
-				AString JsonName = Val.get("name", "").asString();
+				const Json::Value & Val = root[idx];
+				if (!Val.isObject())
+				{
+					continue;
+				}
+				const auto & NameVal = Val["name"];
+				const auto & IdVal = Val["id"];
+				if (!NameVal.isString() || !IdVal.isString())
+				{
+					continue;
+				}
+				AString JsonName = NameVal.asString();
 				cUUID JsonUUID;
-				if (!JsonUUID.FromString(Val.get("id", "").asString()))
+				if (!JsonUUID.FromString(IdVal.asString()))
 				{
 					continue;
 				}
@@ -593,10 +617,20 @@ void cMojangAPI::QueryNamesToUUIDs(AStringVector & a_NamesToQuery)
 			cCSLock Lock(m_CSUUIDToName);
 			for (Json::Value::UInt idx = 0; idx < JsonCount; ++idx)
 			{
-				Json::Value & Val = root[idx];
-				AString JsonName = Val.get("name", "").asString();
+				const Json::Value & Val = root[idx];
+				if (!Val.isObject())
+				{
+					continue;
+				}
+				const auto & NameVal = Val["name"];
+				const auto & IdVal = Val["id"];
+				if (!NameVal.isString() || !IdVal.isString())
+				{
+					continue;
+				}
+				AString JsonName = NameVal.asString();
 				cUUID JsonUUID;
-				if (!JsonUUID.FromString(Val.get("id", "").asString()))
+				if (!JsonUUID.FromString(IdVal.asString()))
 				{
 					continue;
 				}
@@ -668,7 +702,8 @@ void cMojangAPI::QueryUUIDToProfile(const cUUID & a_UUID)
 	*/
 
 	// Store the returned result into caches:
-	AString PlayerName = root.get("name", "").asString();
+	const auto & NameVal = root["name"];
+	AString PlayerName = NameVal.isString() ? NameVal.asString() : "";
 	if (PlayerName.empty())
 	{
 		// No valid playername, bail out

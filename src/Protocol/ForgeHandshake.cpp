@@ -46,7 +46,9 @@ namespace ServerPhase
 
 cForgeHandshake::cForgeHandshake() :
 	IsForgeClient(false),
-	m_Errored(false)
+	m_Errored(false),
+	m_IsComplete(false),
+	m_ExpectedPhase(eExpectedPhase::ClientHello)
 {
 }
 
@@ -180,6 +182,11 @@ AStringMap cForgeHandshake::ParseModList(const ContiguousByteBufferView a_Data)
 
 void cForgeHandshake::HandleClientHello(cClientHandle & a_Client, const ContiguousByteBufferView a_Data)
 {
+	if (m_ExpectedPhase != eExpectedPhase::ClientHello)
+	{
+		SetError("Received out-of-order Forge ClientHello");
+		return;
+	}
 	if (a_Data.size() == 2)
 	{
 		const auto FmlProtocolVersion = static_cast<Int8>(a_Data[1]);
@@ -187,7 +194,9 @@ void cForgeHandshake::HandleClientHello(cClientHandle & a_Client, const Contiguo
 		if (FmlProtocolVersion != 2)
 		{
 			SetError(fmt::format(FMT_STRING("Unsupported FML client protocol version received in ClientHello: {}"), FmlProtocolVersion));
+			return;
 		}
+		m_ExpectedPhase = eExpectedPhase::ModList;
 	}
 	else
 	{
@@ -201,9 +210,18 @@ void cForgeHandshake::HandleClientHello(cClientHandle & a_Client, const Contiguo
 
 void cForgeHandshake::HandleModList(cClientHandle & a_Client, const ContiguousByteBufferView a_Data)
 {
+	if (m_ExpectedPhase != eExpectedPhase::ModList)
+	{
+		SetError("Received out-of-order Forge ModList");
+		return;
+	}
 	LOGD("Received ModList");
 
 	auto ClientMods = ParseModList(a_Data.substr(1));
+	if (m_Errored)
+	{
+		return;
+	}
 	AString ClientModsString;
 	for (auto & item: ClientMods)
 	{
@@ -228,7 +246,12 @@ void cForgeHandshake::HandleModList(cClientHandle & a_Client, const ContiguousBy
 
 	const auto ModCount = ServerMods.size();
 
-	cByteBuffer Buf(256 * ModCount);
+	size_t NeededSize = 16;
+	for (const auto & item: ServerMods)
+	{
+		NeededSize += item.first.size() + item.second.size() + 16;
+	}
+	cByteBuffer Buf(NeededSize);
 
 	Buf.WriteBEInt8(Discriminator::ModList);
 	Buf.WriteVarInt32(static_cast<UInt32>(ModCount));
@@ -242,6 +265,7 @@ void cForgeHandshake::HandleModList(cClientHandle & a_Client, const ContiguousBy
 	Buf.ReadAll(ServerModList);
 
 	a_Client.SendPluginMessage("FML|HS", ServerModList);
+	m_ExpectedPhase = eExpectedPhase::AckWaitingServerData;
 }
 
 
@@ -263,6 +287,11 @@ void cForgeHandshake::HandleHandshakeAck(cClientHandle & a_Client, const Contigu
 	{
 		case ClientPhase::WAITINGSERVERDATA:
 		{
+			if (m_ExpectedPhase != eExpectedPhase::AckWaitingServerData)
+			{
+				SetError("Received out-of-order Forge WAITINGSERVERDATA ack");
+				return;
+			}
 			cByteBuffer Buf(1024);
 			Buf.WriteBEInt8(Discriminator::RegistryData);
 
@@ -282,35 +311,54 @@ void cForgeHandshake::HandleHandshakeAck(cClientHandle & a_Client, const Contigu
 			ContiguousByteBuffer RegistryData;
 			Buf.ReadAll(RegistryData);
 			a_Client.SendPluginMessage("FML|HS", RegistryData);
+			m_ExpectedPhase = eExpectedPhase::AckWaitingServerComplete;
 			break;
 		}
 
 		case ClientPhase::WAITINGSERVERCOMPLETE:
 		{
+			if (m_ExpectedPhase != eExpectedPhase::AckWaitingServerComplete)
+			{
+				SetError("Received out-of-order Forge WAITINGSERVERCOMPLETE ack");
+				return;
+			}
 			LOGD("Client finished receiving registry data; acknowledging");
 
 			ContiguousByteBuffer Ack;
 			Ack.push_back(std::byte(Discriminator::HandshakeAck));
 			Ack.push_back(ServerPhase::WAITINGCACK);
 			a_Client.SendPluginMessage("FML|HS", Ack);
+			m_ExpectedPhase = eExpectedPhase::AckPendingComplete;
 			break;
 		}
 
 		case ClientPhase::PENDINGCOMPLETE:
 		{
+			if (m_ExpectedPhase != eExpectedPhase::AckPendingComplete)
+			{
+				SetError("Received out-of-order Forge PENDINGCOMPLETE ack");
+				return;
+			}
 			LOGD("Client is pending completion; sending complete ack");
 
 			ContiguousByteBuffer Ack;
 			Ack.push_back(std::byte(Discriminator::HandshakeAck));
 			Ack.push_back(ServerPhase::COMPLETE);
 			a_Client.SendPluginMessage("FML|HS", Ack);
-
+			m_ExpectedPhase = eExpectedPhase::AckComplete;
 			break;
 		}
 
 		case ClientPhase::COMPLETE:
 		{
-			// Now finish logging in:
+			if (m_ExpectedPhase != eExpectedPhase::AckComplete)
+			{
+				SetError("Received out-of-order Forge COMPLETE ack");
+				return;
+			}
+			// Mark complete before FinishAuthenticate() so duplicate COMPLETE packets cannot re-enter:
+			m_ExpectedPhase = eExpectedPhase::Done;
+			m_IsComplete = true;
 			a_Client.FinishAuthenticate();
 			break;
 		}
@@ -337,6 +385,11 @@ void cForgeHandshake::DataReceived(cClientHandle & a_Client, const ContiguousByt
 	if (m_Errored)
 	{
 		LOGD("Received unexpected Forge data when in errored state, ignored");
+		return;
+	}
+	if (m_IsComplete)
+	{
+		LOGD("Received unexpected Forge data after handshake completion, ignored");
 		return;
 	}
 
