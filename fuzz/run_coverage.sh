@@ -41,6 +41,9 @@ TARGETS=(
 	"FuzzCubesetAndGenerators:cubeset_gen"
 	"FuzzRoundTrip:round_trip"
 	"FuzzInventoryConservation:inv_conservation"
+	"FuzzHTTPDiff:http_diff"
+	"FuzzProtocolDifferential:proto_diff"
+	"FuzzChunkAndPaletteDiff:chunk_diff"
 )
 
 OBJ_ARGS=()

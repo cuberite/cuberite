@@ -38,8 +38,10 @@ This directory contains `libFuzzer` targets (with AddressSanitizer and Undefined
 
 ### Phase 5: Differential & Semantic Invariant Fuzzers
 - **`FuzzRoundTrip`**: Serialization round-trip property fuzzer (`FastNBT`, `SchematicFileSerializer`, `cEnchantments`, `cFireworkItem`, `JsonUtils`) asserting deep structural equivalence.
-- **`FuzzInventoryConservation`**: Stateful UI/inventory item-conservation fuzzer driving real `cWindow` / `cSlotArea` clicks, shift-clicks, double-clicks, drops, and drag-painting against an exact per-`(ItemType, ItemDamage)` ledger oracle.
-- **`FuzzHTTPDiff`** *(optional, enabled when `libllhttp` is installed)*: Differential HTTP fuzzer comparing `cHTTPMessageParser` against Node.js RFC 9112 `llhttp`.
+- **`FuzzInventoryConservation`**: Stateful UI/inventory item-conservation fuzzer driving real `src/UI/Window.cpp` (`cWindow::Clicked`, drag-painting, distribution, collection) + `cItemGrid` against an exact per-`(ItemType, ItemDamage)` ledger oracle. (Note: uses lightweight survival `cSlotArea` test subclasses rather than linking full `src/UI/SlotArea.cpp`, which pulls in World/BlockEntity/Mob/Crafting dependencies.)
+- **`FuzzHTTPDiff`**: Zero-dependency differential HTTP/1.1 fuzzer comparing `cHTTPMessageParser` against an independent strict RFC 9112 parser across BOTH `HTTP_REQUEST` and `HTTP_RESPONSE` modes, plus streaming byte-fragmentation invariance checking (and optional 3-way `llhttp` comparison when `libllhttp` is installed).
+- **`FuzzProtocolDifferential`**: Schema-driven bidirectional Minecraft protocol differential fuzzer across all 19 supported versions (`1.8.0` v47 – `1.14.4` v498): inbound vanilla packet schema oracle, outbound wire-format/JSON conformance oracle, `cPacketizer` 64 KiB overflow framing oracle, and cross-version packet-ID isolation check.
+- **`FuzzChunkAndPaletteDiff`**: Independent spec-derived chunk wire-format decoder validating `cChunkDataSerializer` output across all 6 wire formats (`v47`, `v107`, `v110`, `v393`, `v401`, `v477`) and all 3 dimensions (Overworld, Nether, End).
 
 ## Building
 
@@ -62,7 +64,8 @@ ninja -C build-fuzz \
   FuzzRecipesAndGeometry FuzzChunkSerializerAndStats \
   FuzzSslHTTPServerConnection FuzzLuaBindings FuzzUrlClient \
   FuzzGeneratingAndPrefabs FuzzCubesetAndGenerators \
-  FuzzRoundTrip FuzzInventoryConservation
+  FuzzRoundTrip FuzzInventoryConservation \
+  FuzzHTTPDiff FuzzProtocolDifferential FuzzChunkAndPaletteDiff
 ```
 
 To also test Debug `ASSERT()` checks (recommended alongside `RelWithDebInfo`):
@@ -135,7 +138,8 @@ ninja -C build-fuzz-cov \
   FuzzRecipesAndGeometry FuzzChunkSerializerAndStats \
   FuzzSslHTTPServerConnection FuzzLuaBindings FuzzUrlClient \
   FuzzGeneratingAndPrefabs FuzzCubesetAndGenerators \
-  FuzzRoundTrip FuzzInventoryConservation
+  FuzzRoundTrip FuzzInventoryConservation \
+  FuzzHTTPDiff FuzzProtocolDifferential FuzzChunkAndPaletteDiff
 
 ./fuzz/run_coverage.sh /tmp/cuberite-fuzz-30m build-fuzz-cov /tmp/cuberite-fuzz-cov-report
 ```

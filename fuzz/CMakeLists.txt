@@ -480,16 +480,40 @@ add_cuberite_fuzzer(FuzzInventoryConservation
 )
 target_link_libraries(FuzzInventoryConservation PRIVATE CuberiteProtocolFuzzLib)
 
-# 24. Optional differential HTTP fuzzer (cHTTPMessageParser vs Node.js RFC 9112 llhttp):
+# 24. Differential HTTP/1.1 fuzzer (cHTTPMessageParser vs built-in strict RFC 9112 oracle + streaming invariance;
+#     also runs 3-way against Node.js llhttp when libllhttp is installed):
+add_cuberite_fuzzer(FuzzHTTPDiff
+	FuzzHTTPDiff.cpp
+	${PROJECT_SOURCE_DIR}/src/HTTP/EnvelopeParser.cpp
+	${PROJECT_SOURCE_DIR}/src/HTTP/HTTPMessageParser.cpp
+	${PROJECT_SOURCE_DIR}/src/HTTP/TransferEncodingParser.cpp
+)
+target_link_libraries(FuzzHTTPDiff PRIVATE FuzzCommon)
 find_library(LLHTTP_LIBRARY NAMES llhttp)
 find_path(LLHTTP_INCLUDE_DIR NAMES llhttp.h)
 if(LLHTTP_LIBRARY AND LLHTTP_INCLUDE_DIR)
-	add_cuberite_fuzzer(FuzzHTTPDiff
-		FuzzHTTPDiff.cpp
-		${PROJECT_SOURCE_DIR}/src/HTTP/EnvelopeParser.cpp
-		${PROJECT_SOURCE_DIR}/src/HTTP/HTTPMessageParser.cpp
-		${PROJECT_SOURCE_DIR}/src/HTTP/TransferEncodingParser.cpp
-	)
+	target_compile_definitions(FuzzHTTPDiff PRIVATE CUBERITE_HAVE_LLHTTP=1)
 	target_include_directories(FuzzHTTPDiff SYSTEM PRIVATE ${LLHTTP_INCLUDE_DIR})
-	target_link_libraries(FuzzHTTPDiff PRIVATE FuzzCommon ${LLHTTP_LIBRARY})
+	target_link_libraries(FuzzHTTPDiff PRIVATE ${LLHTTP_LIBRARY})
 endif()
+
+# 25. Bidirectional Minecraft protocol schema differential fuzzer (all 19 versions 1.8.0-1.14.4):
+add_cuberite_fuzzer(FuzzProtocolDifferential
+	FuzzProtocolDifferential.cpp
+	${PROJECT_SOURCE_DIR}/src/JsonUtils.cpp
+)
+target_link_libraries(FuzzProtocolDifferential PRIVATE CuberiteProtocolFuzzLib jsoncpp_static)
+
+# 26. Differential ChunkDataSerializer & Palette wire-format decoder (all 6 chunk formats v47-v477 x 3 dimensions):
+add_cuberite_fuzzer(FuzzChunkAndPaletteDiff
+	FuzzChunkAndPaletteDiff.cpp
+	${PROJECT_SOURCE_DIR}/src/Protocol/ChunkDataSerializer.cpp
+	${PROJECT_SOURCE_DIR}/src/Protocol/Palettes/Palette_1_13.cpp
+	${PROJECT_SOURCE_DIR}/src/Protocol/Palettes/Palette_1_13_1.cpp
+	${PROJECT_SOURCE_DIR}/src/Protocol/Palettes/Palette_1_14.cpp
+	${PROJECT_SOURCE_DIR}/src/Protocol/Palettes/Upgrade.cpp
+	${PROJECT_SOURCE_DIR}/src/ChunkData.cpp
+	${PROJECT_SOURCE_DIR}/src/StringCompression.cpp
+	${PROJECT_SOURCE_DIR}/src/WorldStorage/FastNBT.cpp
+)
+target_link_libraries(FuzzChunkAndPaletteDiff PRIVATE CuberiteProtocolFuzzLib libdeflate)
