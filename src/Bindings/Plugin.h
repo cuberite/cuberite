@@ -115,11 +115,11 @@ public:
 	virtual bool OnWorldTick                (cWorld & a_World, std::chrono::milliseconds a_Dt, std::chrono::milliseconds a_LastTickDurationMSec) = 0;
 
 	// tolua_begin
-	const AString & GetName(void) const  { return m_Name; }
-	void SetName(const AString & a_Name) { m_Name = a_Name; }
+	AString GetName(void) const;
+	void SetName(const AString & a_Name);
 
-	int GetVersion(void) const     { return m_Version; }
-	void SetVersion(int a_Version) { m_Version = a_Version; }
+	int GetVersion(void) const     { return m_Version.load(std::memory_order_relaxed); }
+	void SetVersion(int a_Version) { m_Version.store(a_Version, std::memory_order_relaxed); }
 
 	/** Returns the name of the folder (in the Plugins folder) from which the plugin is loaded. */
 	const AString & GetFolderName(void) const {return m_FolderName; }
@@ -128,11 +128,11 @@ public:
 	AString GetLocalFolder(void) const;
 
 	/** Returns the error encountered while loading the plugin. Only valid if m_Status == psError. */
-	const AString & GetLoadError(void) const { return m_LoadError; }
+	AString GetLoadError(void) const;
 
-	cPluginManager::ePluginStatus GetStatus(void) const { return m_Status; }
+	cPluginManager::ePluginStatus GetStatus(void) const { return m_Status.load(std::memory_order_acquire); }
 
-	bool IsLoaded(void) const { return (m_Status == cPluginManager::psLoaded); }
+	bool IsLoaded(void) const { return (m_Status.load(std::memory_order_acquire) == cPluginManager::psLoaded); }
 	// tolua_end
 
 	// Needed for ManualBindings' tolua_ForEach<>
@@ -141,19 +141,22 @@ public:
 protected:
 	friend class cPluginManager;
 
-	cPluginManager::ePluginStatus m_Status;
+	std::atomic<cPluginManager::ePluginStatus> m_Status;
+
+	/** Protects m_Name and m_LoadError against concurrent access during plugin reload or load. */
+	mutable cCriticalSection m_CSMeta;
 
 	/** The name of the plugin, used to identify the plugin in the system and for inter-plugin calls. */
-	AString m_Name;
+	AString m_Name TSA_GUARDED_BY(m_CSMeta);
 
-	int m_Version;
+	std::atomic<int> m_Version;
 
 	/** Name of the folder (in the Plugins folder) from which the plugin is loaded. */
 	AString m_FolderName;
 
 	/** The error encountered while loading the plugin.
 	Only valid if m_Status == psError. */
-	AString m_LoadError;
+	AString m_LoadError TSA_GUARDED_BY(m_CSMeta);
 
 
 	/** Sets m_LoadError to the specified string and m_Status to psError. */

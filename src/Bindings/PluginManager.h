@@ -423,20 +423,26 @@ private:
 	/** FolderNames of plugins that need an action (unload, reload, ...).
 	The plugins will be acted upon within the next call to Tick(), to avoid multithreading issues.
 	Protected against multithreaded access by m_CSPluginsNeedAction. */
-	std::vector<std::pair<PluginAction, AString>> m_PluginsNeedAction;
+	std::vector<std::pair<PluginAction, AString>> m_PluginsNeedAction TSA_GUARDED_BY(m_CSPluginsNeedAction);
 
 	/** Protects m_PluginsToUnload against multithreaded access. */
 	mutable cCriticalSection m_CSPluginsNeedAction;
 
-	/** All plugins that have been found in the Plugins folder. */
-	cPluginPtrs m_Plugins;
+	/** Protects m_Plugins, m_Hooks, m_Commands and m_ConsoleCommands against concurrent
+	access (e.g. plugin reloads racing with World ticks, RCON or console commands, or WebAdmin).
+	Must be treated as a leaf lock: never held while invoking plugin callbacks, command handlers,
+	or destroying cCommandHandlerPtr / cTrackedRef instances (to prevent AB-BA deadlocks with Lua state locks). */
+	mutable cCriticalSection m_CS;
 
-	HookMap    m_Hooks;
-	CommandMap m_Commands;
-	CommandMap m_ConsoleCommands;
+	/** All plugins that have been found in the Plugins folder. */
+	cPluginPtrs m_Plugins TSA_GUARDED_BY(m_CS);
+
+	HookMap    m_Hooks TSA_GUARDED_BY(m_CS);
+	CommandMap m_Commands TSA_GUARDED_BY(m_CS);
+	CommandMap m_ConsoleCommands TSA_GUARDED_BY(m_CS);
 
 	/** If set to true, all the plugins will be reloaded within the next call to Tick(). */
-	bool m_bReloadPlugins;
+	std::atomic<bool> m_bReloadPlugins;
 
 	/** The deadlock detect in which all plugins should track their CSs. */
 	cDeadlockDetect & m_DeadlockDetect;

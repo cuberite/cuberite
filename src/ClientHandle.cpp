@@ -72,6 +72,7 @@ cClientHandle::cClientHandle(const AString & a_IPString, int a_ViewDistance) :
 	m_CurrentViewDistance(a_ViewDistance),
 	m_RequestedViewDistance(a_ViewDistance),
 	m_IPString(a_IPString),
+	m_HasPendingIncomingData(false),
 	m_Player(nullptr),
 	m_CachedSentChunk(std::numeric_limits<decltype(m_CachedSentChunk.m_ChunkX)>::max(), std::numeric_limits<decltype(m_CachedSentChunk.m_ChunkZ)>::max()),
 	m_ProxyConnection(false),
@@ -110,7 +111,10 @@ cClientHandle::~cClientHandle()
 {
 	ASSERT(m_State == csDestroyed);  // Has Destroy() been called?
 
-	LOGD("Deleting client \"%s\" at %p", GetUsername().c_str(), static_cast<void *>(this));
+	LOGD("Deleting client \"%s\" at %p",
+		m_HasAuthenticated.load(std::memory_order_acquire) ? GetUsername().c_str() : "<unauthenticated>",
+		static_cast<void *>(this)
+	);
 
 	LOGD("ClientHandle at %p deleted", static_cast<void *>(this));
 }
@@ -124,18 +128,28 @@ void cClientHandle::Destroy(void)
 	if (!SetState(csDestroyed))
 	{
 		// Already called
-		LOGD("%s: client %p, \"%s\" already destroyed, bailing out", __FUNCTION__, static_cast<void *>(this), m_Username.c_str());
+		LOGD("%s: client %p, \"%s\" already destroyed, bailing out",
+			__FUNCTION__, static_cast<void *>(this),
+			m_HasAuthenticated.load(std::memory_order_acquire) ? GetUsername().c_str() : "<unauthenticated>"
+		);
 		return;
 	}
 
-	LOGD("%s: destroying client %p, \"%s\" @ %s", __FUNCTION__, static_cast<void *>(this), m_Username.c_str(), m_IPString.c_str());
+	LOGD("%s: destroying client %p, \"%s\" @ %s",
+		__FUNCTION__, static_cast<void *>(this),
+		m_HasAuthenticated.load(std::memory_order_acquire) ? GetUsername().c_str() : "<unauthenticated>",
+		m_IPString.c_str()
+	);
 
 	{
 		cCSLock Lock(m_CSOutgoingData);
-		m_Protocol.HandleOutgoingData(m_OutgoingData);  // Finalise any encryption.
-		m_Link->Send(m_OutgoingData.data(), m_OutgoingData.size());  // Flush remaining data.
-		m_Link->Shutdown();  // Cleanly close the connection.
-		m_Link.reset();  // Release the strong reference cTCPLink holds to ourself.
+		if (m_Link != nullptr)
+		{
+			m_Protocol.HandleOutgoingData(m_OutgoingData);  // Finalise any encryption.
+			m_Link->Send(m_OutgoingData.data(), m_OutgoingData.size());  // Flush remaining data.
+			m_Link->Shutdown();  // Cleanly close the connection.
+			m_Link.reset();  // Release the strong reference cTCPLink holds to ourself.
+		}
 	}
 }
 
@@ -245,13 +259,16 @@ void cClientHandle::ProxyInit(const AString & a_IPString, const cUUID & a_UUID, 
 
 void cClientHandle::ProcessProtocolIn(void)
 {
+	cCSLock ProtocolLock(m_CSProtocolIn);
+
 	// Process received network data:
 	decltype(m_IncomingData) IncomingData;
+	const bool HasPendingBufferedData = m_HasPendingIncomingData.exchange(false);
 	{
 		cCSLock Lock(m_CSIncomingData);
 
-		// Bail out when nothing was received:
-		if (m_IncomingData.empty())
+		// Bail out when nothing was received and nothing is pending in the protocol buffer:
+		if (m_IncomingData.empty() && !HasPendingBufferedData)
 		{
 			return;
 		}
@@ -275,27 +292,26 @@ void cClientHandle::ProcessProtocolIn(void)
 
 void cClientHandle::ProcessProtocolOut()
 {
+	cCSLock Lock(m_CSOutgoingData);
+
+	// Bail out when there's nothing to send to avoid TCPLink::Send overhead:
+	if (m_OutgoingData.empty())
+	{
+		return;
+	}
+
+	// Keep m_CSOutgoingData held across both stream encryption and Link->Send() so Destroy()
+	// cannot reorder later encrypted frames or Shutdown() ahead of earlier ciphertext:
+	if (m_Link == nullptr)
+	{
+		m_OutgoingData.clear();
+		return;
+	}
+
 	decltype(m_OutgoingData) OutgoingData;
-	{
-		cCSLock Lock(m_CSOutgoingData);
-
-		// Bail out when there's nothing to send to avoid TCPLink::Send overhead:
-		if (m_OutgoingData.empty())
-		{
-			return;
-		}
-
-		std::swap(OutgoingData, m_OutgoingData);
-	}
-
-	// Due to cTCPLink's design of holding a strong pointer to ourself, we need to explicitly reset m_Link.
-	// This means we need to check it's not nullptr before trying to send, but also capture the link,
-	// to prevent it being reset between the null check and the Send:
-	if (auto Link = m_Link; Link != nullptr)
-	{
-		m_Protocol.HandleOutgoingData(OutgoingData);
-		Link->Send(OutgoingData.data(), OutgoingData.size());
-	}
+	std::swap(OutgoingData, m_OutgoingData);
+	m_Protocol.HandleOutgoingData(OutgoingData);
+	m_Link->Send(OutgoingData.data(), OutgoingData.size());
 }
 
 
@@ -306,7 +322,12 @@ void cClientHandle::Kick(const AString & a_Reason)
 {
 	if (m_State >= csAuthenticating)  // Don't log pings
 	{
-		LOGINFO("Kicking player %s for \"%s\"", m_Username.c_str(), StripColorCodes(a_Reason).c_str());
+		AString UsernameCopy;
+		{
+			cCSLock Lock(m_CSState);
+			UsernameCopy = m_Username;
+		}
+		LOGINFO("Kicking player %s for \"%s\"", UsernameCopy.c_str(), StripColorCodes(a_Reason).c_str());
 	}
 	SendDisconnect(a_Reason);
 }
@@ -333,18 +354,26 @@ bool cClientHandle::BungeeAuthenticate()
 
 	if (RequireForwardSecret)
 	{
-		for (auto & Node : GetProperties())
+		const Json::Value & Props = GetProperties();
+		if (Props.isArray())
 		{
-			if (Node.get("name", "").asString() == "bungeeguard-token")
+			for (const auto & Node : Props)
 			{
-				AString SentToken = Node.get("value", "").asString();
-
-				if (ForwardSecret.compare(SentToken) == 0)
+				if (!Node.isObject())
 				{
-					return true;
+					continue;
 				}
+				const auto & NameVal = Node["name"];
+				if (NameVal.isString() && (NameVal.asString() == "bungeeguard-token"))
+				{
+					const auto & TokenVal = Node["value"];
+					if (TokenVal.isString() && (ForwardSecret.compare(TokenVal.asString()) == 0))
+					{
+						return true;
+					}
 
-				break;
+					break;
+				}
 			}
 		}
 
@@ -365,16 +394,18 @@ bool cClientHandle::BungeeAuthenticate()
 
 void cClientHandle::Authenticate(AString && a_Name, const cUUID & a_UUID, Json::Value && a_Properties)
 {
-	cCSLock Lock(m_CSState);
-	/*
-	LOGD("Processing authentication for client %s @ %s (%p), state = %d",
-		m_Username.c_str(), m_IPString.c_str(), static_cast<void *>(this), m_State.load()
-	);
-	//*/
-
-	if (m_State != csAuthenticating)
 	{
-		return;
+		cCSLock Lock(m_CSState);
+		/*
+		LOGD("Processing authentication for client %s @ %s (%p), state = %d",
+			m_Username.c_str(), m_IPString.c_str(), static_cast<void *>(this), m_State.load()
+		);
+		//*/
+
+		if (m_State != csAuthenticating)
+		{
+			return;
+		}
 	}
 
 	ASSERT(m_Player == nullptr);
@@ -384,16 +415,24 @@ void cClientHandle::Authenticate(AString && a_Name, const cUUID & a_UUID, Json::
 		return;
 	}
 
-	m_Username = std::move(a_Name);
+	{
+		cCSLock Lock(m_CSState);
+		if (m_State != csAuthenticating)
+		{
+			return;
+		}
 
-	// Only assign UUID and properties if not already pre-assigned (BungeeCord sends those in the Handshake packet):
-	if (m_UUID.IsNil())
-	{
-		m_UUID = a_UUID;
-	}
-	if (m_Properties.empty())
-	{
-		m_Properties = std::move(a_Properties);
+		m_Username = std::move(a_Name);
+
+		// Only assign UUID and properties if not already pre-assigned (BungeeCord sends those in the Handshake packet):
+		if (m_UUID.IsNil())
+		{
+			m_UUID = a_UUID;
+		}
+		if (m_Properties.empty())
+		{
+			m_Properties = std::move(a_Properties);
+		}
 	}
 
 	// Send login success (if the protocol supports it):
@@ -415,6 +454,19 @@ void cClientHandle::Authenticate(AString && a_Name, const cUUID & a_UUID, Json::
 
 void cClientHandle::FinishAuthenticate()
 {
+	if (m_Player != nullptr)
+	{
+		LOGWARNING("Duplicate FinishAuthenticate() call for client \"%s\", ignoring", GetUsername().c_str());
+		return;
+	}
+
+	// Transition to csDownloadingWorld BEFORE creating or broadcasting player state or moving ownership
+	// out of cServer, so a concurrent Destroy() cleanly aborts without leaking ghost player entries:
+	if (!SetState(csDownloadingWorld))
+	{
+		return;
+	}
+
 	// Serverside spawned player (so data are loaded).
 	std::unique_ptr<cPlayer> Player;
 
@@ -426,6 +478,17 @@ void cClientHandle::FinishAuthenticate()
 	{
 		LOGWARNING("Player \"%s\" save or statistics file loading failed: %s", GetUsername().c_str(), Oops.what());
 		Kick("Contact an operator.\n\nYour player's save files could not be parsed.\nTo avoid data loss you are prevented from joining.");
+		// m_State is already csDownloadingWorld (so cServer::ServerTick will skip this client);
+		// flush the disconnect packet and explicitly transition to csDestroyed to avoid wedging in cServer::m_Clients:
+		ProcessProtocolOut();
+		Destroy();
+		return;
+	}
+
+	// If the socket closed while loading player save data, abort cleanly before incrementing
+	// player count, broadcasting Join, or adding a TAB-list entry:
+	if (IsDestroyed())
+	{
 		return;
 	}
 
@@ -449,9 +512,14 @@ void cClientHandle::FinishAuthenticate()
 
 	if (!cRoot::Get()->GetPluginManager()->CallHookPlayerJoined(*m_Player))
 	{
-		cRoot::Get()->BroadcastChatJoin(fmt::format(FMT_STRING("{} has joined the game"), m_Username));
-		LOGINFO("Player %s has joined the game", m_Username);
+		const AString Username = GetUsername();
+		cRoot::Get()->BroadcastChatJoin(fmt::format(FMT_STRING("{} has joined the game"), Username));
+		LOGINFO("Player %s has joined the game", Username);
 	}
+
+	// Mark authenticated only after cPlayer is created and CallHookPlayerJoined has fired,
+	// so SocketClosed() never invokes CallHookDisconnect with m_Player == nullptr or out of order:
+	m_HasAuthenticated.store(true, std::memory_order_release);
 
 	// TODO: this accesses the world spawn from the authenticator thread
 	// World spawn should be sent in OnAddedToWorld.
@@ -489,8 +557,22 @@ void cClientHandle::FinishAuthenticate()
 	// Remove the client handle from the server, it will be ticked from its cPlayer object from now on:
 	cRoot::Get()->GetServer()->ClientMovedToWorld(this);
 
-	SetState(csDownloadingWorld);
-	m_Player->Initialize(std::move(Player), *World);
+	OwnedEntity PlayerEntity = std::move(Player);
+	if (!m_Player->Initialize(std::move(PlayerEntity), *World))
+	{
+		// Clear m_HasAuthenticated BEFORE teardown so a concurrent SocketClosed() cannot observe
+		// m_HasAuthenticated == true while m_Player is being cleared:
+		m_HasAuthenticated.store(false, std::memory_order_release);
+		// Player was rejected before entering the world (e.g. HOOK_SPAWNING_ENTITY), so
+		// OnRemoveFromWorld() will never run: undo TAB-list entry, hooks, and server player count
+		// while PlayerEntity is still alive:
+		cRoot::Get()->GetPluginManager()->CallHookPlayerDestroyed(*m_Player);
+		cRoot::Get()->BroadcastPlayerListsRemovePlayer(*m_Player);
+		cRoot::Get()->GetServer()->PlayerDestroyed();
+		m_Player = nullptr;
+		Destroy();
+		return;
+	}
 
 	// LOGD("Client %s @ %s (%p) has been fully authenticated", m_Username.c_str(), m_IPString.c_str(), static_cast<void *>(this));
 }
@@ -748,32 +830,29 @@ void cClientHandle::HandlePing(void)
 
 bool cClientHandle::HandleLogin()
 {
+	if (m_State.load() != csConnected)
+	{
+		return false;
+	}
+
+	// Let the plugins know about this event outside m_CSState (avoids m_CSState -> Lua -> World -> m_CSState cycle):
+	if (cRoot::Get()->GetPluginManager()->CallHookLogin(*this, m_ProtocolVersion, GetUsername()))
+	{
+		SendDisconnect("Login Rejected!");
+		return false;
+	}
+
 	{
 		cCSLock lock(m_CSState);
 		if (m_State != csConnected)
 		{
-			/*
-			LOGD("Client %s @ %s (%p, state %d) has disconnected before logging in, bailing out of login",
-				a_Username.c_str(), m_IPString.c_str(), static_cast<void *>(this), m_State.load()
-			);
-			//*/
 			return false;
 		}
-
-		// LOGD("Handling login for client %s @ %s (%p), state = %d", a_Username.c_str(), m_IPString.c_str(), static_cast<void *>(this), m_State.load());
-
-		// Let the plugins know about this event, they may refuse the player:
-		if (cRoot::Get()->GetPluginManager()->CallHookLogin(*this, m_ProtocolVersion, GetUsername()))
-		{
-			SendDisconnect("Login Rejected!");
-			return false;
-		}
-
 		m_State = csAuthenticating;
 	}  // lock(m_CSState)
 
 	// Schedule for authentication; until then, let the player wait (but do not block):
-	cRoot::Get()->GetAuthenticator().Authenticate(GetUniqueID(), m_Username, m_Protocol->GetAuthServerID());
+	cRoot::Get()->GetAuthenticator().Authenticate(GetUniqueID(), GetUsername(), m_Protocol->GetAuthServerID());
 	return true;
 }
 
@@ -786,16 +865,22 @@ void cClientHandle::HandleCreativeInventory(Int16 a_SlotNum, const cItem & a_Hel
 	// This is for creative Inventory changes
 	if (!m_Player->IsGameModeCreative())
 	{
-		LOGWARNING("Got a CreativeInventoryAction packet from user \"%s\" while not in creative mode. Ignoring.", m_Username.c_str());
+		LOGWARNING("Got a CreativeInventoryAction packet from user \"%s\" while not in creative mode. Ignoring.", GetUsername().c_str());
 		return;
 	}
-	if (m_Player->GetWindow()->GetWindowType() != cWindow::wtInventory)
+	if ((m_Player->GetWindow() == nullptr) || (m_Player->GetWindow()->GetWindowType() != cWindow::wtInventory))
 	{
-		LOGWARNING("Got a CreativeInventoryAction packet from user \"%s\" while not in the inventory window. Ignoring.", m_Username.c_str());
+		LOGWARNING("Got a CreativeInventoryAction packet from user \"%s\" while not in the inventory window. Ignoring.", GetUsername().c_str());
 		return;
 	}
 
-	m_Player->GetWindow()->Clicked(*m_Player, 0, a_SlotNum, a_ClickAction, a_HeldItem);
+	cItem Item(a_HeldItem);
+	if (!Item.IsEmpty() && (Item.m_ItemCount > Item.GetMaxStackSize()))
+	{
+		Item.m_ItemCount = Item.GetMaxStackSize();
+	}
+
+	m_Player->GetWindow()->Clicked(*m_Player, 0, a_SlotNum, a_ClickAction, Item);
 }
 
 
@@ -815,63 +900,78 @@ void cClientHandle::HandleEnchantItem(UInt8 a_WindowID, UInt8 a_Enchantment)
 {
 	if (a_Enchantment > 2)
 	{
-		LOGD("Player \"%s\" tried to select an invalid enchantment - hacked client?", m_Username.c_str());
+		LOGD("Player \"%s\" tried to select an invalid enchantment - hacked client?", GetUsername().c_str());
 		return;
 	}
 
 	// Bail out if something's wrong with the window:
 	if (
 		(m_Player->GetWindow() == nullptr) ||
-		(m_Player->GetWindow()->GetWindowID() != a_WindowID) ||
+		(static_cast<UInt8>(m_Player->GetWindow()->GetWindowID()) != a_WindowID) ||
 		(m_Player->GetWindow()->GetWindowType() != cWindow::wtEnchantment)
 	)
 	{
-		LOGD("Player \"%s\" tried to enchant without a valid window - hacked client?", m_Username.c_str());
+		LOGD("Player \"%s\" tried to enchant without a valid window - hacked client?", GetUsername().c_str());
 		return;
 	}
 
 	cEnchantingWindow * Window = static_cast<cEnchantingWindow *>(m_Player->GetWindow());
 	const auto BaseEnchantmentLevel = Window->GetProperty(a_Enchantment);
+	if (BaseEnchantmentLevel <= 0)
+	{
+		LOGD("Player \"%s\" selected unavailable enchantment (level <= 0) - hacked client?", GetUsername().c_str());
+		return;
+	}
 
-	// Survival players must be checked they can afford enchantment and have lapis removed:
-	if (!m_Player->IsGameModeCreative())
+	// Validate survival XP and lapis (must be actual blue dye / lapis lazuli) BEFORE consuming option or mutating player state:
+	const bool IsCreative = m_Player->IsGameModeCreative();
+	cItem LapisStack;
+	const auto LapisRequired = a_Enchantment + 1;
+	if (!IsCreative)
 	{
 		const auto XpRequired = m_Player->XpForLevel(BaseEnchantmentLevel);
-		auto LapisStack = *Window->m_SlotArea->GetSlot(1, *m_Player);  // A copy of the lapis stack.
-		const auto LapisRequired = a_Enchantment + 1;
-
-		// Only allow enchantment if the player has sufficient levels and lapis to enchant:
-		if ((m_Player->GetCurrentXp() >= XpRequired) && (LapisStack.m_ItemCount >= LapisRequired))
+		const auto * LapisPtr = Window->m_SlotArea->GetSlot(1, *m_Player);
+		if (LapisPtr == nullptr)
 		{
-			// We need to reduce the player's level by the number of lapis required.
-			// However we need to keep the resulting percentage filled the same.
-
-			const auto TargetLevel = m_Player->GetXpLevel() - LapisRequired;
-			const auto CurrentFillPercent = m_Player->GetXpPercentage();
-
-			// The experience to remove in order to reach the start (0% fill) of the target level.
-			const auto DeltaForLevel = -m_Player->GetCurrentXp() + m_Player->XpForLevel(TargetLevel);
-
-			// The experience to add to get the same fill percent.
-			const auto DeltaForPercent = CurrentFillPercent * (m_Player->XpForLevel(TargetLevel + 1) - m_Player->XpForLevel(TargetLevel));
-
-			// Apply the experience delta, rounded for greater accuracy:
-			m_Player->DeltaExperience(static_cast<int>(std::lround(DeltaForLevel + DeltaForPercent)));
-
-			// Now reduce the lapis in our stack and send it back:
-			LapisStack.AddCount(static_cast<char>(-LapisRequired));
-			Window->m_SlotArea->SetSlot(1, *m_Player, LapisStack);
+			return;
 		}
-		else
+		LapisStack = *LapisPtr;
+		const bool HasValidLapis = (LapisStack.m_ItemType == E_ITEM_DYE) &&
+			(LapisStack.m_ItemDamage == E_META_DYE_BLUE) &&
+			(LapisStack.m_ItemCount >= LapisRequired);
+		if ((m_Player->GetCurrentXp() < XpRequired) || !HasValidLapis)
 		{
-			// Not creative and can't afford enchantment, so exit:
-			LOGD("Player \"%s\" selected unavailable enchantment - hacked client?", m_Username.c_str());
+			LOGD("Player \"%s\" selected unavailable enchantment - hacked client?", GetUsername().c_str());
 			return;
 		}
 	}
 
-	// The enchanted item corresponding to our chosen option (top, middle, bottom).
+	// Acquire the enchanted item BEFORE deducting XP and lapis so an empty option never charges the player:
 	cItem EnchantedItem = Window->m_SlotArea->SelectEnchantedOption(a_Enchantment);
+	if (EnchantedItem.IsEmpty())
+	{
+		return;
+	}
+
+	// Survival players have XP and lapis deducted only after confirming a valid EnchantedItem:
+	if (!IsCreative)
+	{
+		const auto TargetLevel = m_Player->GetXpLevel() - LapisRequired;
+		const auto CurrentFillPercent = m_Player->GetXpPercentage();
+
+		// The experience to remove in order to reach the start (0% fill) of the target level.
+		const auto DeltaForLevel = -m_Player->GetCurrentXp() + m_Player->XpForLevel(TargetLevel);
+
+		// The experience to add to get the same fill percent.
+		const auto DeltaForPercent = CurrentFillPercent * (m_Player->XpForLevel(TargetLevel + 1) - m_Player->XpForLevel(TargetLevel));
+
+		// Apply the experience delta, rounded for greater accuracy:
+		m_Player->DeltaExperience(static_cast<int>(std::lround(DeltaForLevel + DeltaForPercent)));
+
+		// Now reduce the lapis in our stack and send it back:
+		LapisStack.AddCount(static_cast<char>(-LapisRequired));
+		Window->m_SlotArea->SetSlot(1, *m_Player, LapisStack);
+	}
 
 	// Set the item slot to our new enchanted item:
 	Window->m_SlotArea->SetSlot(0, *m_Player, EnchantedItem);
@@ -896,6 +996,12 @@ void cClientHandle::HandlePlayerAbilities(bool a_IsFlying, float FlyingSpeed, fl
 
 void cClientHandle::HandlePluginMessage(const AString & a_Channel, const ContiguousByteBufferView a_Message)
 {
+	if (a_Channel.size() > 1024)
+	{
+		LOGD("Player %s sent an oversized plugin channel name (%zu bytes), ignoring", GetUsername().c_str(), a_Channel.size());
+		return;
+	}
+
 	if (a_Channel == "REGISTER")
 	{
 		if (HasPluginChannel(a_Channel))
@@ -912,7 +1018,10 @@ void cClientHandle::HandlePluginMessage(const AString & a_Channel, const Contigu
 	}
 	else if (a_Channel == "FML|HS")
 	{
-		m_ForgeHandshake.DataReceived(*this, a_Message);
+		if (m_ForgeHandshake.IsForgeClient)
+		{
+			m_ForgeHandshake.DataReceived(*this, a_Message);
+		}
 	}
 	else if (!HasPluginChannel(a_Channel))
 	{
@@ -931,12 +1040,14 @@ void cClientHandle::HandlePluginMessage(const AString & a_Channel, const Contigu
 
 AStringVector cClientHandle::BreakApartPluginChannels(const ContiguousByteBufferView a_PluginChannels)
 {
-	// Break the string on each NUL character.
-	// Note that StringSplit() doesn't work on this because NUL is a special char - string terminator
+	// Break the string on each NUL character, enforcing channel count and length caps up front
+	// so malicious REGISTER payloads cannot allocate unbounded vectors before RegisterPluginChannels():
+	static constexpr size_t MAX_PLUGIN_CHANNELS = 128;
+	static constexpr size_t MAX_PLUGIN_CHANNEL_LEN = 256;
 	size_t len = a_PluginChannels.size();
 	size_t first = 0;
 	AStringVector res;
-	for (size_t i = 0; i < len; i++)
+	for (size_t i = 0; (i < len) && (res.size() < MAX_PLUGIN_CHANNELS); i++)
 	{
 		if (a_PluginChannels[i] != std::byte(0))
 		{
@@ -944,15 +1055,23 @@ AStringVector cClientHandle::BreakApartPluginChannels(const ContiguousByteBuffer
 		}
 		if (i > first)
 		{
-			const auto Part = a_PluginChannels.substr(first, i - first);
-			res.emplace_back(reinterpret_cast<const char *>(Part.data()), Part.size());
+			const size_t PartLen = i - first;
+			if (PartLen <= MAX_PLUGIN_CHANNEL_LEN)
+			{
+				const auto Part = a_PluginChannels.substr(first, PartLen);
+				res.emplace_back(reinterpret_cast<const char *>(Part.data()), Part.size());
+			}
 		}
 		first = i + 1;
 	}  // for i - a_PluginChannels[]
-	if (first < len)
+	if ((first < len) && (res.size() < MAX_PLUGIN_CHANNELS))
 	{
-		const auto Part = a_PluginChannels.substr(first, len - first);
-		res.emplace_back(reinterpret_cast<const char *>(Part.data()), Part.size());
+		const size_t PartLen = len - first;
+		if (PartLen <= MAX_PLUGIN_CHANNEL_LEN)
+		{
+			const auto Part = a_PluginChannels.substr(first, PartLen);
+			res.emplace_back(reinterpret_cast<const char *>(Part.data()), Part.size());
+		}
 	}
 	return res;
 }
@@ -963,8 +1082,18 @@ AStringVector cClientHandle::BreakApartPluginChannels(const ContiguousByteBuffer
 
 void cClientHandle::RegisterPluginChannels(const AStringVector & a_ChannelList)
 {
+	static constexpr size_t MAX_PLUGIN_CHANNELS = 128;
+	static constexpr size_t MAX_PLUGIN_CHANNEL_LEN = 256;
 	for (AStringVector::const_iterator itr = a_ChannelList.begin(), end = a_ChannelList.end(); itr != end; ++itr)
 	{
+		if (m_PluginChannels.size() >= MAX_PLUGIN_CHANNELS)
+		{
+			break;
+		}
+		if (itr->size() > MAX_PLUGIN_CHANNEL_LEN)
+		{
+			continue;
+		}
 		m_PluginChannels.insert(*itr);
 	}  // for itr - a_ChannelList[]
 }
@@ -987,6 +1116,10 @@ void cClientHandle::UnregisterPluginChannels(const AStringVector & a_ChannelList
 
 void cClientHandle::HandleBeaconSelection(unsigned a_PrimaryEffect, unsigned a_SecondaryEffect)
 {
+	if (m_Player == nullptr)
+	{
+		return;
+	}
 	cWindow * Window = m_Player->GetWindow();
 	if ((Window == nullptr) || (Window->GetWindowType() != cWindow::wtBeacon))
 	{
@@ -1038,7 +1171,7 @@ void cClientHandle::HandleCommandBlockBlockChange(Vector3i a_BlockPos, const ASt
 {
 	if (a_NewCommand.empty())
 	{
-		LOGD("Player \"%s\" send an empty command block string - hacked client?", m_Username.c_str());
+		LOGD("Player \"%s\" send an empty command block string - hacked client?", GetUsername().c_str());
 		return;
 	}
 
@@ -1076,7 +1209,7 @@ void cClientHandle::HandleCommandBlockEntityChange(UInt32 a_EntityID, const AStr
 
 void cClientHandle::HandleAnvilItemName(const AString & a_ItemName)
 {
-	if ((m_Player->GetWindow() == nullptr) || (m_Player->GetWindow()->GetWindowType() != cWindow::wtAnvil))
+	if ((m_Player == nullptr) || (m_Player->GetWindow() == nullptr) || (m_Player->GetWindow()->GetWindowType() != cWindow::wtAnvil))
 	{
 		return;
 	}
@@ -1226,7 +1359,7 @@ void cClientHandle::HandleLeftClick(Vector3i a_BlockPos, eBlockFace a_BlockFace,
 
 		default:
 		{
-			ASSERT(!"Unhandled DIG_STATUS");
+			LOGD("Unhandled DIG_STATUS %u from \"%s\"", a_Status, GetUsername().c_str());
 			return;
 		}
 	}  // switch (a_Status)
@@ -1427,7 +1560,7 @@ void cClientHandle::HandleRightClick(Vector3i a_BlockPos, eBlockFace a_BlockFace
 
 	if ((a_BlockFace == BLOCK_FACE_NONE) || !cChunkDef::IsValidHeight(a_BlockPos))
 	{
-		LOGD("Player \"%s\" sent an invalid click - hacked client?", m_Username.c_str());
+		LOGD("Player \"%s\" sent an invalid click - hacked client?", GetUsername().c_str());
 		return;
 	}
 
@@ -1529,7 +1662,7 @@ void cClientHandle::HandleChat(const AString & a_Message)
 {
 	if ((a_Message.size()) > MAX_CHAT_MSG_LENGTH)
 	{
-		LOGD("Player \"%s\" sent a chat message exceeding the maximum length - hacked client?", m_Username.c_str());
+		LOGD("Player \"%s\" sent a chat message exceeding the maximum length - hacked client?", GetUsername().c_str());
 		return;
 	}
 
@@ -1664,7 +1797,7 @@ void cClientHandle::HandleSpectate(const cUUID & a_PlayerUUID)
 {
 	if (!m_Player->IsGameModeSpectator())
 	{
-		LOGD("Player \"%s\" tried to spectate when not in spectator mode - hacked client?", m_Username.c_str());
+		LOGD("Player \"%s\" tried to spectate when not in spectator mode - hacked client?", GetUsername().c_str());
 		return;
 	}
 
@@ -1725,7 +1858,7 @@ void cClientHandle::HandleWindowClick(UInt8 a_WindowID, Int16 a_SlotNum, eClickA
 	cWindow * Window = m_Player->GetWindow();
 	if (Window == nullptr)
 	{
-		LOGWARNING("Player \"%s\" clicked in a non-existent window. Ignoring", m_Username.c_str());
+		LOGWARNING("Player \"%s\" clicked in a non-existent window. Ignoring", GetUsername().c_str());
 		return;
 	}
 	m_Player->AddKnownItem(a_HeldItem);
@@ -1742,6 +1875,18 @@ void cClientHandle::HandleUpdateSign(
 	const AString & a_Line3, const AString & a_Line4
 )
 {
+	constexpr size_t MaxSignLineLength = 384;
+	if (
+		(a_Line1.size() > MaxSignLineLength) ||
+		(a_Line2.size() > MaxSignLineLength) ||
+		(a_Line3.size() > MaxSignLineLength) ||
+		(a_Line4.size() > MaxSignLineLength)
+	)
+	{
+		LOGD("Player \"%s\" sent an oversized sign update - hacked client?", GetUsername().c_str());
+		return;
+	}
+
 	if (m_LastPlacedSign.Equals(a_BlockPos))
 	{
 		m_LastPlacedSign.Set(0, -1, 0);
@@ -1905,7 +2050,7 @@ void cClientHandle::HandleRespawn(void)
 {
 	if (m_Player->GetHealth() > 0)
 	{
-		LOGD("Player \"%s\" tried to respawn while alive - hacked client?", m_Username.c_str());
+		LOGD("Player \"%s\" tried to respawn while alive - hacked client?", GetUsername().c_str());
 		return;
 	}
 
@@ -2153,20 +2298,26 @@ void cClientHandle::Tick(std::chrono::milliseconds a_Dt)
 	}
 
 	// If the chunk the player's in was just sent, spawn the player:
+	// Release m_CSState BEFORE calling m_Protocol->Send* to preserve m_CSPacket -> m_CSState lock order!
+	bool ShouldSpawn = false;
 	{
 		cCSLock lock(m_CSState);
 		if (m_HasSentPlayerChunk && (m_State == csDownloadingWorld))
 		{
-			m_Protocol->SendPlayerMoveLook();
 			m_State = csPlaying;
-
-			// Send resource pack (after a MoveLook, because sending it before the initial MoveLook cancels the download screen):
-			if (const auto & ResourcePackUrl = cRoot::Get()->GetServer()->GetResourcePackUrl(); !ResourcePackUrl.empty())
-			{
-				SendResourcePack(ResourcePackUrl);
-			}
+			ShouldSpawn = true;
 		}
 	}  // lock(m_CSState)
+	if (ShouldSpawn)
+	{
+		m_Protocol->SendPlayerMoveLook();
+
+		// Send resource pack (after a MoveLook, because sending it before the initial MoveLook cancels the download screen):
+		if (const auto & ResourcePackUrl = cRoot::Get()->GetServer()->GetResourcePackUrl(); !ResourcePackUrl.empty())
+		{
+			SendResourcePack(ResourcePackUrl);
+		}
+	}
 
 	// Send a ping packet:
 	if (m_State == csPlaying)
@@ -2223,7 +2374,17 @@ void cClientHandle::Tick(std::chrono::milliseconds a_Dt)
 
 void cClientHandle::ServerTick(float a_Dt)
 {
+	if (IsInWorld())
+	{
+		return;
+	}
+
 	ProcessProtocolIn();
+	if (IsInWorld())
+	{
+		return;
+	}
+
 	ProcessProtocolOut();
 
 	m_TicksSinceLastPacket += 1;
@@ -3280,8 +3441,9 @@ void cClientHandle::SendWindowProperty(const cWindow & a_Window, size_t a_Proper
 
 
 
-const AString & cClientHandle::GetUsername(void) const
+AString cClientHandle::GetUsername(void) const
 {
+	cCSLock Lock(m_CSState);
 	return m_Username;
 }
 
@@ -3291,7 +3453,18 @@ const AString & cClientHandle::GetUsername(void) const
 
 void cClientHandle::SetUsername(AString && a_Username)
 {
+	cCSLock Lock(m_CSState);
 	m_Username = std::move(a_Username);
+}
+
+
+
+
+
+bool cClientHandle::HasUsername(const AString & a_Username) const
+{
+	cCSLock Lock(m_CSState);
+	return (m_Username == a_Username);
 }
 
 
@@ -3365,7 +3538,12 @@ void cClientHandle::AddWantedChunk(int a_ChunkX, int a_ChunkZ)
 void cClientHandle::PacketBufferFull(void)
 {
 	// Too much data in the incoming queue, the server is probably too busy, kick the client:
-	LOGERROR("Too much data in queue for client \"%s\" @ %s, kicking them.", m_Username, m_IPString);
+	AString UsernameCopy;
+	{
+		cCSLock Lock(m_CSState);
+		UsernameCopy = m_Username;
+	}
+	LOGERROR("Too much data in queue for client \"%s\" @ %s, kicking them.", UsernameCopy, m_IPString);
 	SendDisconnect("The server is busy; please try again later.");
 }
 
@@ -3375,7 +3553,12 @@ void cClientHandle::PacketBufferFull(void)
 
 void cClientHandle::PacketUnknown(UInt32 a_PacketType)
 {
-	LOGERROR("Unknown packet type 0x%x from client \"%s\" @ %s", a_PacketType, m_Username, m_IPString);
+	AString UsernameCopy;
+	{
+		cCSLock Lock(m_CSState);
+		UsernameCopy = m_Username;
+	}
+	LOGERROR("Unknown packet type 0x%x from client \"%s\" @ %s", a_PacketType, UsernameCopy, m_IPString);
 
 	SendDisconnect(fmt::format(FMT_STRING("Unknown [C->S] PacketType: 0x{:x}"), a_PacketType));
 }
@@ -3386,7 +3569,12 @@ void cClientHandle::PacketUnknown(UInt32 a_PacketType)
 
 void cClientHandle::PacketError(UInt32 a_PacketType)
 {
-	LOGERROR("Protocol error while parsing packet type 0x%02x; disconnecting client \"%s\"", a_PacketType, m_Username);
+	AString UsernameCopy;
+	{
+		cCSLock Lock(m_CSState);
+		UsernameCopy = m_Username;
+	}
+	LOGERROR("Protocol error while parsing packet type 0x%02x; disconnecting client \"%s\"", a_PacketType, UsernameCopy);
 	SendDisconnect("Protocol error");
 }
 
@@ -3403,10 +3591,11 @@ void cClientHandle::SocketClosed(void)
 	);
 	//*/
 
-	// Log into console, unless it's a client ping:
-	if (!m_Username.empty())
+	// Log into console, unless it's a client ping or not yet finished authenticating
+	// (avoids firing disconnect hooks on pings or rejected logins, or racing with Authenticate):
+	if (m_HasAuthenticated.load(std::memory_order_acquire))
 	{
-		LOGD("Client %s @ %s disconnected", m_Username.c_str(), m_IPString.c_str());
+		LOGD("Client %s @ %s disconnected", GetUsername().c_str(), m_IPString.c_str());
 		cRoot::Get()->GetPluginManager()->CallHookDisconnect(*this, "Player disconnected");
 	}
 
@@ -3473,7 +3662,8 @@ void cClientHandle::OnRemoteClosed(void)
 void cClientHandle::OnError(int a_ErrorCode, const AString & a_ErrorMsg)
 {
 	LOGD("An error has occurred on client link for %s @ %s: %d (%s). Client disconnected.",
-		m_Username.c_str(), m_IPString.c_str(), a_ErrorCode, a_ErrorMsg.c_str()
+		m_HasAuthenticated.load(std::memory_order_acquire) ? GetUsername().c_str() : "<unauthenticated>",
+		m_IPString.c_str(), a_ErrorCode, a_ErrorMsg.c_str()
 	);
 	SocketClosed();
 }

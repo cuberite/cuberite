@@ -193,11 +193,15 @@ protected:
 	bool CallSimpleHooks(int a_HookType, Args && ... a_Args)
 	{
 		cOperation op(*this);
+		if (!op().IsValid())
+		{
+			return false;
+		}
 		auto & hooks = m_HookMap[a_HookType];
 		bool res = false;
 		for (auto & hook: hooks)
 		{
-			hook->Call(std::forward<Args>(a_Args)..., cLuaState::Return, res);
+			hook->Call(a_Args..., cLuaState::Return, res);
 			if (res)
 			{
 				// Hook wants to terminate the chain processing
