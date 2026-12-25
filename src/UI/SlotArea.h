@@ -41,6 +41,10 @@ public:
 	/** Called to retrieve an item in the specified slot for the specified player. Must return a valid cItem. */
 	virtual const cItem * GetSlot(int a_SlotNum, cPlayer & a_Player) const = 0;
 
+	/** Returns true if a player may place or drag-paint items directly into the given slot.
+	Output-only slots (e.g. crafting and anvil result slots) override this to return false. */
+	virtual bool CanAcceptPlayerPlacement(int a_SlotNum) const { UNUSED(a_SlotNum); return true; }
+
 	/** Called to set an item in the specified slot for the specified player */
 	virtual void SetSlot(int a_SlotNum, cPlayer & a_Player, const cItem & a_Item) = 0;
 
@@ -181,6 +185,7 @@ public:
 	}
 
 	/** Distributing the stack is allowed only for compatible items (helmets into helmet slot etc.) */
+	virtual bool CanAcceptPlayerPlacement(int a_SlotNum) const override { UNUSED(a_SlotNum); return false; }
 	virtual void DistributeStack(cItem & a_ItemStack, cPlayer & a_Player, bool a_ShouldApply, bool a_KeepEmptySlots, bool a_BackFill) override;
 
 	/** Called when a player clicks in the window. Parameters taken from the click packet. */
@@ -265,6 +270,7 @@ public:
 	cSlotAreaCrafting(int a_GridSize, cWindow & a_ParentWindow);
 
 	// cSlotAreaTemporary overrides:
+	virtual bool CanAcceptPlayerPlacement(int a_SlotNum) const override { return (a_SlotNum != 0); }
 	virtual void Clicked        (cPlayer & a_Player, int a_SlotNum, eClickAction a_ClickAction, const cItem & a_ClickedItem) override;
 	virtual void DblClicked     (cPlayer & a_Player, int a_SlotNum) override;
 	virtual void OnPlayerRemoved(cPlayer & a_Player) override;
@@ -322,6 +328,7 @@ public:
 	cSlotAreaAnvil(cWindow & a_ParentWindow);
 
 	// cSlotArea overrides:
+	virtual bool CanAcceptPlayerPlacement(int a_SlotNum) const override { return (a_SlotNum != 2); }
 	virtual void Clicked(cPlayer & a_Player, int a_SlotNum, eClickAction a_ClickAction, const cItem & a_ClickedItem) override;
 	virtual void ShiftClicked(cPlayer & a_Player, int a_SlotNum, const cItem & a_ClickedItem) override;
 	virtual void DistributeStack(cItem & a_ItemStack, cPlayer & a_Player, bool a_ShouldApply, bool a_KeepEmptySlots, bool a_BackFill) override;
@@ -332,8 +339,9 @@ public:
 	/** Can the player take the item from the slot? */
 	bool CanTakeResultItem(cPlayer & a_Player);
 
-	/** This function will call, when the player take the item from the slot. */
-	void OnTakeResult(cPlayer & a_Player);
+	/** Called when the player takes the item from the result slot.
+	Returns true if the anvil broke and closed (destroying the parent window). */
+	bool OnTakeResult(cPlayer & a_Player);
 
 	/** Handles a click in the item slot. */
 	void UpdateResult(cPlayer & a_Player);
@@ -363,6 +371,7 @@ public:
 
 	static bool IsPlaceableItem(short a_ItemType);
 
+	virtual bool          CanAcceptPlayerPlacement(int a_SlotNum) const override { UNUSED(a_SlotNum); return false; }
 	virtual void          Clicked(cPlayer & a_Player, int a_SlotNum, eClickAction a_ClickAction, const cItem & a_ClickedItem) override;
 	virtual void          DistributeStack(cItem & a_ItemStack, cPlayer & a_Player, bool a_ShouldApply, bool a_KeepEmptySlots, bool a_BackFill) override;
 	virtual const cItem * GetSlot(int a_SlotNum, cPlayer & a_Player) const override;
@@ -389,6 +398,7 @@ public:
 	cSlotAreaEnchanting(cWindow & a_ParentWindow, Vector3i a_BlockPos);
 
 	// cSlotArea overrides:
+	virtual bool CanAcceptPlayerPlacement(int a_SlotNum) const override { UNUSED(a_SlotNum); return false; }
 	virtual void Clicked(cPlayer & a_Player, int a_SlotNum, eClickAction a_ClickAction, const cItem & a_ClickedItem) override;
 	virtual void DistributeStack(cItem & a_ItemStack, cPlayer & a_Player, bool a_ShouldApply, bool a_KeepEmptySlots, bool a_BackFill) override;
 	virtual void SetSlot(int a_SlotNum, cPlayer & a_Player, const cItem & a_Item) override;
@@ -481,6 +491,7 @@ public:
 
 	virtual ~cSlotAreaFurnace() override;
 
+	virtual bool          CanAcceptPlayerPlacement(int a_SlotNum) const override { return (a_SlotNum == 0); }
 	virtual void          Clicked(cPlayer & a_Player, int a_SlotNum, eClickAction a_ClickAction, const cItem & a_ClickedItem) override;
 	virtual void          DistributeStack(cItem & a_ItemStack, cPlayer & a_Player, bool a_ShouldApply, bool a_KeepEmptySlots, bool a_BackFill) override;
 	virtual const cItem * GetSlot(int a_SlotNum, cPlayer & a_Player) const override;
@@ -512,6 +523,7 @@ public:
 
 	virtual ~cSlotAreaBrewingstand() override;
 
+	virtual bool          CanAcceptPlayerPlacement(int a_SlotNum) const override { UNUSED(a_SlotNum); return false; }
 	virtual void          Clicked(cPlayer & a_Player, int a_SlotNum, eClickAction a_ClickAction, const cItem & a_ClickedItem) override;
 	virtual void          DistributeStack(cItem & a_ItemStack, cPlayer & a_Player, bool a_ShouldApply, bool a_KeepEmptySlots, bool a_BackFill) override;
 	virtual const cItem * GetSlot(int a_SlotNum, cPlayer & a_Player) const override;

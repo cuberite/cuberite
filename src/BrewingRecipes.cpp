@@ -62,7 +62,7 @@ void cBrewingRecipes::ReloadRecipes(void)
 
 void cBrewingRecipes::AddRecipeFromLine(AString a_Line, unsigned int a_LineNum)
 {
-	a_Line.erase(std::remove_if(a_Line.begin(), a_Line.end(), isspace), a_Line.end());
+	a_Line.erase(std::remove_if(a_Line.begin(), a_Line.end(), [](char c) { return std::isspace(static_cast<unsigned char>(c)) != 0; }), a_Line.end());
 
 	auto Recipe = std::make_unique<cRecipe>();
 

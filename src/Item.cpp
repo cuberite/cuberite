@@ -281,12 +281,23 @@ void cItem::FromJson(const Json::Value & a_Value)
 		m_ItemCount = static_cast<char>(a_Value.get("Count", -1).asInt());
 		m_ItemDamage = static_cast<short>(a_Value.get("Health", -1).asInt());
 		m_Enchantments.Clear();
-		m_Enchantments.AddFromString(a_Value.get("ench", "").asString());
-		m_CustomName = a_Value.get("Name", "").asString();
-		auto Lore = a_Value.get("Lore", Json::arrayValue);
-		for (auto & Line : Lore)
+		const auto & EnchVal = a_Value["ench"];
+		if (EnchVal.isString())
 		{
-			m_LoreTable.push_back(Line.asString());
+			m_Enchantments.AddFromString(EnchVal.asString());
+		}
+		const auto & NameVal = a_Value["Name"];
+		m_CustomName = NameVal.isString() ? NameVal.asString() : "";
+		const auto & Lore = a_Value["Lore"];
+		if (Lore.isArray())
+		{
+			for (const auto & Line : Lore)
+			{
+				if (Line.isString())
+				{
+					m_LoreTable.push_back(Line.asString());
+				}
+			}
 		}
 
 		int red = a_Value.get("Color_Red", -1).asInt();
@@ -307,8 +318,16 @@ void cItem::FromJson(const Json::Value & a_Value)
 			m_FireworkItem.m_HasTrail = a_Value.get("Trail", false).asBool();
 			m_FireworkItem.m_Type = static_cast<NIBBLETYPE>(a_Value.get("Type", 0).asInt());
 			m_FireworkItem.m_FlightTimeInTicks = static_cast<short>(a_Value.get("FlightTimeInTicks", 0).asInt());
-			m_FireworkItem.ColoursFromString(a_Value.get("Colours", "").asString(), m_FireworkItem);
-			m_FireworkItem.FadeColoursFromString(a_Value.get("FadeColours", "").asString(), m_FireworkItem);
+			const auto & ColoursVal = a_Value["Colours"];
+			if (ColoursVal.isString())
+			{
+				m_FireworkItem.ColoursFromString(ColoursVal.asString(), m_FireworkItem);
+			}
+			const auto & FadeColoursVal = a_Value["FadeColours"];
+			if (FadeColoursVal.isString())
+			{
+				m_FireworkItem.FadeColoursFromString(FadeColoursVal.asString(), m_FireworkItem);
+			}
 		}
 
 		m_RepairCost = a_Value.get("RepairCost", 0).asInt();
@@ -321,6 +340,11 @@ void cItem::FromJson(const Json::Value & a_Value)
 
 bool cItem::IsEnchantable(short a_ItemType, bool a_FromBook)
 {
+	if (a_ItemType == E_ITEM_ELYTRA)
+	{
+		return a_FromBook;
+	}
+
 	if (
 		ItemCategory::IsAxe(a_ItemType) ||
 		ItemCategory::IsSword(a_ItemType) ||

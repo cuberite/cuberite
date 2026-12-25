@@ -183,7 +183,7 @@ protected:
 	AString m_WindowTitle;
 
 	cCriticalSection m_CS;
-	cPlayerList      m_OpenedBy;
+	cPlayerList      m_OpenedBy TSA_GUARDED_BY(m_CS);
 
 	bool m_IsDestroyed;
 
@@ -222,5 +222,5 @@ protected:
 
 	/** Distributes a_NumToEachSlot items into the slots specified in a_SlotNums; returns the total number of items distributed.
 	@param a_LimitItems if false, no checks are performed on a_Item.m_ItemCount. */
-	char DistributeItemToSlots(cPlayer & a_Player, const cItem & a_Item, char a_NumToEachSlot, const cSlotNums & a_SlotNums, bool a_LimitItems = true);
+	int DistributeItemToSlots(cPlayer & a_Player, const cItem & a_Item, int a_NumToEachSlot, const cSlotNums & a_SlotNums, bool a_LimitItems = true);
 } ;  // tolua_export
