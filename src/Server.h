@@ -162,8 +162,8 @@ public:
 	from the settings. */
 	bool ShouldAllowMultiWorldTabCompletion(void) const { return m_ShouldAllowMultiWorldTabCompletion; }
 
-	/** Get the Forge mods (map of ModName -> ModVersionString) registered for a given protocol. */
-	const AStringMap & GetRegisteredForgeMods(const UInt32 a_Protocol);
+	/** Get a copy of the Forge mods (map of ModName -> ModVersionString) registered for a given protocol. */
+	AStringMap GetRegisteredForgeMods(const UInt32 a_Protocol);
 
 private:
 
@@ -198,16 +198,16 @@ private:
 	cCriticalSection m_CSClients;
 
 	/** Clients that are connected to the server and not yet assigned to a cWorld. */
-	cClientHandlePtrs m_Clients;
+	cClientHandlePtrs m_Clients TSA_GUARDED_BY(m_CSClients);
 
 	/** Clients that have just been moved into a world and are to be removed from m_Clients in the next Tick(). */
-	cClientHandles m_ClientsToRemove;
+	cClientHandles m_ClientsToRemove TSA_GUARDED_BY(m_CSClients);
 
 	/** Number of players currently playing in the server. */
 	std::atomic_size_t m_PlayerCount;
 
 	cCriticalSection m_CSPendingCommands;
-	std::vector<std::pair<AString, cCommandOutputCallback *>> m_PendingCommands;
+	std::vector<std::pair<AString, cCommandOutputCallback *>> m_PendingCommands TSA_GUARDED_BY(m_CSPendingCommands);
 
 	int m_ClientViewDistance;  // The default view distance for clients; settable in Settings.ini
 
@@ -230,8 +230,11 @@ private:
 	AString m_ResourcePackUrl;
 	AString m_CustomRedirectUrl;
 
+	/** Protects m_ForgeModsByVersion against multithreaded access. */
+	cCriticalSection m_CSForgeMods;
+
 	/** Map of protocol version to Forge mods (map of ModName -> ModVersionString) */
-	std::map<UInt32, AStringMap> m_ForgeModsByVersion;
+	std::map<UInt32, AStringMap> m_ForgeModsByVersion TSA_GUARDED_BY(m_CSForgeMods);
 
 	/** True - allow same username to login more than once False - only once */
 	bool m_bAllowMultiLogin;
@@ -274,7 +277,7 @@ private:
 
 	/** Tasks that have been queued onto the tick thread, possibly to be
 	executed at target tick in the future; guarded by m_CSTasks */
-	std::vector<std::pair<std::chrono::milliseconds, std::function<void(class cServer &)>>> m_Tasks;
+	std::vector<std::pair<std::chrono::milliseconds, std::function<void(class cServer &)>>> m_Tasks TSA_GUARDED_BY(m_CSTasks);
 
 
 	cServer(void);
@@ -283,7 +286,7 @@ private:
 	void ExecuteConsoleCommand(const AString & a_Cmd, cCommandOutputCallback & a_Output);
 
 	/** Get the Forge mods registered for a given protocol, for modification */
-	AStringMap & RegisteredForgeMods(const UInt32 a_Protocol);
+	AStringMap & RegisteredForgeMods(const UInt32 a_Protocol) TSA_REQUIRES(m_CSForgeMods);
 
 	/** Loads, or generates, if missing, RSA keys for protocol encryption */
 	void PrepareKeys(void);

@@ -69,7 +69,8 @@ void cPluginManager::RefreshPluginList(void)
 		Folders.push_back(item);
 	}  // for item - Contents[]
 
-	// Set all plugins with invalid folders as psNotFound:
+	// Set all plugins with invalid folders as psNotFound and add newly discovered plugins:
+	cCSLock Lock(m_CS);
 	for (auto & plugin: m_Plugins)
 	{
 		if (std::find(Folders.cbegin(), Folders.cend(), plugin->GetFolderName()) == Folders.end())
@@ -172,63 +173,77 @@ void cPluginManager::Tick(float a_Dt)
 	}
 
 	// Process deferred actions:
-	for (auto & CurrentPlugin : PluginsNeedAction)
+	if (!PluginsNeedAction.empty())
 	{
-		auto & Action = CurrentPlugin.first;
-		auto & Folder = CurrentPlugin.second;
-
-		bool WasLoaded = false;
-		bool WasFound = false;
-		for (auto & Plugin: m_Plugins)
+		cPluginPtrs PluginsSnapshot;
 		{
-			if (Plugin->GetFolderName() == Folder)
+			cCSLock Lock(m_CS);
+			PluginsSnapshot = m_Plugins;
+		}
+
+		for (auto & CurrentPlugin : PluginsNeedAction)
+		{
+			auto & Action = CurrentPlugin.first;
+			auto & Folder = CurrentPlugin.second;
+
+			bool WasLoaded = false;
+			bool WasFound = false;
+			for (auto & Plugin: PluginsSnapshot)
 			{
-				WasFound = true;
-				if (Plugin->IsLoaded())
+				if (Plugin->GetFolderName() == Folder)
 				{
-					switch (Action)
+					WasFound = true;
+					if (Plugin->IsLoaded())
 					{
-						case PluginAction::Reload :
+						switch (Action)
 						{
-							// Reload plugins by unloading, then loading:
-							Plugin->Unload();
-							Plugin->Load();
-							break;
+							case PluginAction::Reload :
+							{
+								// Reload plugins by unloading, then loading:
+								Plugin->Unload();
+								Plugin->Load();
+								break;
+							}
+							case PluginAction::Unload :
+							{
+								// Unload plugins that have been scheduled for unloading:
+								Plugin->Unload();
+								break;
+							}
 						}
-						case PluginAction::Unload :
-						{
-							// Unload plugins that have been scheduled for unloading:
-							Plugin->Unload();
-							break;
-						}
+						WasLoaded = true;
 					}
-					WasLoaded = true;
 				}
 			}
-		}
-		if (!WasFound)
-		{
-			LOG("Cannot act on plugin in folder \"%s\", there's no such plugin folder", Folder.c_str());
-		}
-		else if (!WasLoaded)
-		{
-			LOG("Cannot act on plugin in folder \"%s\", it has not been loaded.", Folder.c_str());
-		}
-	}  // for plugin - m_Plugins[]
+			if (!WasFound)
+			{
+				LOG("Cannot act on plugin in folder \"%s\", there's no such plugin folder", Folder.c_str());
+			}
+			else if (!WasLoaded)
+			{
+				LOG("Cannot act on plugin in folder \"%s\", it has not been loaded.", Folder.c_str());
+			}
+		}  // for CurrentPlugin - PluginsNeedAction[]
+	}
 
 	// If a plugin reload has been scheduled, reload now:
-	if (m_bReloadPlugins)
+	if (m_bReloadPlugins.load())
 	{
 		ReloadPluginsNow();
 	}
 
-	auto Plugins = m_Hooks.find(HOOK_TICK);
-	if (Plugins == m_Hooks.end())
+	std::vector<cPlugin *> TickPlugins;
 	{
-		return;
+		cCSLock Lock(m_CS);
+		auto Plugins = m_Hooks.find(HOOK_TICK);
+		if (Plugins == m_Hooks.end())
+		{
+			return;
+		}
+		TickPlugins.assign(Plugins->second.begin(), Plugins->second.end());
 	}
 
-	for (auto * Plugin : Plugins->second)
+	for (auto * Plugin : TickPlugins)
 	{
 		Plugin->Tick(a_Dt);
 	}
@@ -241,13 +256,18 @@ void cPluginManager::Tick(float a_Dt)
 template <typename HookFunction>
 bool cPluginManager::GenericCallHook(PluginHook a_HookName, HookFunction a_HookFunction)
 {
-	auto Plugins = m_Hooks.find(a_HookName);
-	if (Plugins == m_Hooks.end())
+	std::vector<cPlugin *> HookPlugins;
 	{
-		return false;
+		cCSLock Lock(m_CS);
+		auto Plugins = m_Hooks.find(a_HookName);
+		if (Plugins == m_Hooks.end())
+		{
+			return false;
+		}
+		HookPlugins.assign(Plugins->second.begin(), Plugins->second.end());
 	}
 
-	return std::any_of(Plugins->second.begin(), Plugins->second.end(), a_HookFunction);
+	return std::any_of(HookPlugins.begin(), HookPlugins.end(), a_HookFunction);
 }
 
 
@@ -1024,14 +1044,19 @@ bool cPluginManager::CallHookPluginMessage(cClientHandle & a_Client, const AStri
 
 bool cPluginManager::CallHookPluginsLoaded(void)
 {
-	auto Plugins = m_Hooks.find(HOOK_PLUGINS_LOADED);
-	if (Plugins == m_Hooks.end())
+	std::vector<cPlugin *> LoadedPlugins;
 	{
-		return false;
+		cCSLock Lock(m_CS);
+		auto Plugins = m_Hooks.find(HOOK_PLUGINS_LOADED);
+		if (Plugins == m_Hooks.end())
+		{
+			return false;
+		}
+		LoadedPlugins.assign(Plugins->second.begin(), Plugins->second.end());
 	}
 
 	bool res = false;
-	for (auto * Plugin : Plugins->second)
+	for (auto * Plugin : LoadedPlugins)
 	{
 		if (!Plugin->OnPluginsLoaded())
 		{
@@ -1261,8 +1286,21 @@ cPluginManager::CommandResult cPluginManager::HandleCommand(cPlayer & a_Player, 
 		return crUnknownCommand;
 	}
 
-	CommandMap::iterator cmd = m_Commands.find(Split[0]);
-	if (cmd == m_Commands.end())
+	bool Found = false;
+	AString Permission;
+	cCommandHandlerPtr Handler;
+	{
+		cCSLock Lock(m_CS);
+		CommandMap::iterator cmd = m_Commands.find(Split[0]);
+		if (cmd != m_Commands.end())
+		{
+			Found = true;
+			Permission = cmd->second.m_Permission;
+			Handler = cmd->second.m_Handler;
+		}
+	}
+
+	if (!Found)
 	{
 		// Command not found
 		// If it started with a slash, ask the plugins if they still want to handle it:
@@ -1288,17 +1326,17 @@ cPluginManager::CommandResult cPluginManager::HandleCommand(cPlayer & a_Player, 
 
 	if (
 		a_ShouldCheckPermissions &&
-		!cmd->second.m_Permission.empty() &&
-		!a_Player.HasPermission(cmd->second.m_Permission)
+		!Permission.empty() &&
+		!a_Player.HasPermission(Permission)
 	)
 	{
 		LOGINFO("Player %s tried to execute forbidden command: \"%s\"", a_Player.GetName().c_str(), Split[0].c_str());
 		return crNoPermission;
 	}
 
-	ASSERT(cmd->second.m_Handler != nullptr);
+	ASSERT(Handler != nullptr);
 
-	if (!cmd->second.m_Handler->ExecuteCommand(Split, &a_Player, a_Command, nullptr))
+	if (!Handler->ExecuteCommand(Split, &a_Player, a_Command, nullptr))
 	{
 		return crError;
 	}
@@ -1312,16 +1350,25 @@ cPluginManager::CommandResult cPluginManager::HandleCommand(cPlayer & a_Player, 
 
 void cPluginManager::UnloadPluginsNow()
 {
-	// Remove all bindings:
-	m_Hooks.clear();
-	m_Commands.clear();
-	m_ConsoleCommands.clear();
+	// Move bindings out under lock so handler destructors (which may lock Lua states) run outside m_CS:
+	CommandMap OldCommands;
+	CommandMap OldConsoleCommands;
+	cPluginPtrs PluginsSnapshot;
+	{
+		cCSLock Lock(m_CS);
+		m_Hooks.clear();
+		std::swap(m_Commands, OldCommands);
+		std::swap(m_ConsoleCommands, OldConsoleCommands);
+		PluginsSnapshot = m_Plugins;
+	}
+	OldCommands.clear();
+	OldConsoleCommands.clear();
 
 	// Re-bind built-in console commands:
 	cServer::BindBuiltInConsoleCommands();
 
 	// Unload all loaded plugins:
-	for (auto & plugin: m_Plugins)
+	for (auto & plugin: PluginsSnapshot)
 	{
 		if (plugin->IsLoaded())
 		{
@@ -1356,17 +1403,27 @@ void cPluginManager::ReloadPlugin(const AString & a_PluginFolder)
 
 bool cPluginManager::LoadPlugin(const AString & a_FolderName)
 {
-	for (auto & plugin: m_Plugins)
+	cPluginPtr TargetPlugin;
 	{
-		if (plugin->GetFolderName() == a_FolderName)
+		cCSLock Lock(m_CS);
+		for (auto & plugin: m_Plugins)
 		{
-			if (!plugin->IsLoaded())
+			if (plugin->GetFolderName() == a_FolderName)
 			{
-				return plugin->Load();
+				TargetPlugin = plugin;
+				break;
 			}
-			return true;
+		}  // for plugin - m_Plugins[]
+	}
+
+	if (TargetPlugin != nullptr)
+	{
+		if (!TargetPlugin->IsLoaded())
+		{
+			return TargetPlugin->Load();
 		}
-	}  // for plugin - m_Plugins[]
+		return true;
+	}
 
 	// Plugin not found
 	LOG("Cannot load plugin, folder \"%s\" not found.", a_FolderName.c_str());
@@ -1379,6 +1436,7 @@ bool cPluginManager::LoadPlugin(const AString & a_FolderName)
 
 void cPluginManager::RemoveHooks(cPlugin * a_Plugin)
 {
+	cCSLock Lock(m_CS);
 	for (auto & Hook : m_Hooks)
 	{
 		Hook.second.remove(a_Plugin);
@@ -1391,19 +1449,23 @@ void cPluginManager::RemoveHooks(cPlugin * a_Plugin)
 
 void cPluginManager::RemovePluginCommands(cPlugin * a_Plugin)
 {
-	for (CommandMap::iterator itr = m_Commands.begin(); itr != m_Commands.end();)
+	// Destroy removed handlers outside m_CS to prevent lock-order inversions with Lua state locks:
+	std::vector<cCommandHandlerPtr> RemovedHandlers;
 	{
-		if (itr->second.m_Plugin == a_Plugin)
+		cCSLock Lock(m_CS);
+		for (CommandMap::iterator itr = m_Commands.begin(); itr != m_Commands.end();)
 		{
-			CommandMap::iterator EraseMe = itr;  // Stupid GCC doesn't have a std::map::erase() that would return the next iterator
-			++itr;
-			m_Commands.erase(EraseMe);
-		}
-		else
-		{
-			++itr;
-		}
-	}  // for itr - m_Commands[]
+			if (itr->second.m_Plugin == a_Plugin)
+			{
+				RemovedHandlers.push_back(std::move(itr->second.m_Handler));
+				itr = m_Commands.erase(itr);
+			}
+			else
+			{
+				++itr;
+			}
+		}  // for itr - m_Commands[]
+	}
 }
 
 
@@ -1412,6 +1474,7 @@ void cPluginManager::RemovePluginCommands(cPlugin * a_Plugin)
 
 bool cPluginManager::IsPluginLoaded(const AString & a_PluginName)
 {
+	cCSLock Lock(m_CS);
 	for (auto & plugin: m_Plugins)
 	{
 		if (plugin->GetName() == a_PluginName)
@@ -1434,6 +1497,7 @@ bool cPluginManager::BindCommand(
 	const AString & a_HelpString
 )
 {
+	cCSLock Lock(m_CS);
 	CommandMap::iterator cmd = m_Commands.find(a_Command);
 	if (cmd != m_Commands.end())
 	{
@@ -1455,13 +1519,18 @@ bool cPluginManager::BindCommand(
 
 bool cPluginManager::ForEachCommand(cCommandEnumCallback & a_Callback)
 {
-	for (auto & itr : m_Commands)
+	CommandMap CommandsSnapshot;
+	{
+		cCSLock Lock(m_CS);
+		CommandsSnapshot = m_Commands;
+	}
+	for (auto & itr : CommandsSnapshot)
 	{
 		if (a_Callback.Command(itr.first, itr.second.m_Plugin, itr.second.m_Permission, itr.second.m_HelpString))
 		{
 			return false;
 		}
-	}  // for itr - m_Commands[]
+	}  // for itr - CommandsSnapshot[]
 	return true;
 }
 
@@ -1471,6 +1540,7 @@ bool cPluginManager::ForEachCommand(cCommandEnumCallback & a_Callback)
 
 bool cPluginManager::IsCommandBound(const AString & a_Command)
 {
+	cCSLock Lock(m_CS);
 	return (m_Commands.find(a_Command) != m_Commands.end());
 }
 
@@ -1480,6 +1550,7 @@ bool cPluginManager::IsCommandBound(const AString & a_Command)
 
 AString cPluginManager::GetCommandPermission(const AString & a_Command)
 {
+	cCSLock Lock(m_CS);
 	CommandMap::iterator cmd = m_Commands.find(a_Command);
 	return (cmd == m_Commands.end()) ? "" : cmd->second.m_Permission;
 }
@@ -1508,19 +1579,23 @@ cPluginManager::CommandResult cPluginManager::ForceExecuteCommand(cPlayer & a_Pl
 
 void cPluginManager::RemovePluginConsoleCommands(cPlugin * a_Plugin)
 {
-	for (CommandMap::iterator itr = m_ConsoleCommands.begin(); itr != m_ConsoleCommands.end();)
+	// Destroy removed handlers outside m_CS to prevent lock-order inversions with Lua state locks:
+	std::vector<cCommandHandlerPtr> RemovedHandlers;
 	{
-		if (itr->second.m_Plugin == a_Plugin)
+		cCSLock Lock(m_CS);
+		for (CommandMap::iterator itr = m_ConsoleCommands.begin(); itr != m_ConsoleCommands.end();)
 		{
-			CommandMap::iterator EraseMe = itr;  // Stupid GCC doesn't have a std::map::erase() that would return the next iterator
-			++itr;
-			m_ConsoleCommands.erase(EraseMe);
-		}
-		else
-		{
-			++itr;
-		}
-	}  // for itr - m_Commands[]
+			if (itr->second.m_Plugin == a_Plugin)
+			{
+				RemovedHandlers.push_back(std::move(itr->second.m_Handler));
+				itr = m_ConsoleCommands.erase(itr);
+			}
+			else
+			{
+				++itr;
+			}
+		}  // for itr - m_ConsoleCommands[]
+	}
 }
 
 
@@ -1534,6 +1609,7 @@ bool cPluginManager::BindConsoleCommand(
 	const AString & a_HelpString
 )
 {
+	cCSLock Lock(m_CS);
 	CommandMap::iterator cmd = m_ConsoleCommands.find(a_Command);
 	if (cmd != m_ConsoleCommands.end())
 	{
@@ -1562,13 +1638,18 @@ bool cPluginManager::BindConsoleCommand(
 
 bool cPluginManager::ForEachConsoleCommand(cCommandEnumCallback & a_Callback)
 {
-	for (auto & itr : m_ConsoleCommands)
+	CommandMap ConsoleCommandsSnapshot;
+	{
+		cCSLock Lock(m_CS);
+		ConsoleCommandsSnapshot = m_ConsoleCommands;
+	}
+	for (auto & itr : ConsoleCommandsSnapshot)
 	{
 		if (a_Callback.Command(itr.first, itr.second.m_Plugin, "", itr.second.m_HelpString))
 		{
 			return false;
 		}
-	}  // for itr - m_Commands[]
+	}  // for itr - ConsoleCommandsSnapshot[]
 	return true;
 }
 
@@ -1578,6 +1659,7 @@ bool cPluginManager::ForEachConsoleCommand(cCommandEnumCallback & a_Callback)
 
 bool cPluginManager::IsConsoleCommandBound(const AString & a_Command)
 {
+	cCSLock Lock(m_CS);
 	return (m_ConsoleCommands.find(a_Command) != m_ConsoleCommands.end());
 }
 
@@ -1592,20 +1674,30 @@ bool cPluginManager::ExecuteConsoleCommand(const AStringVector & a_Split, cComma
 		return false;
 	}
 
-	CommandMap::iterator cmd = m_ConsoleCommands.find(a_Split[0]);
-	if (cmd == m_ConsoleCommands.end())
+	bool Found = false;
+	cCommandHandlerPtr Handler;
+	{
+		cCSLock Lock(m_CS);
+		CommandMap::iterator cmd = m_ConsoleCommands.find(a_Split[0]);
+		if (cmd != m_ConsoleCommands.end())
+		{
+			if (cmd->second.m_Plugin == nullptr)
+			{
+				// This is a built-in command
+				return false;
+			}
+			Found = true;
+			Handler = cmd->second.m_Handler;
+		}
+	}
+
+	if (!Found)
 	{
 		// Command not found
 		// Still notify the plugins (so that plugins such as Aliases can intercept unknown commands).
 		CommandResult res = crBlocked;
 		CallHookExecuteCommand(nullptr, a_Split, a_Command, res);
 		return (res == crExecuted);
-	}
-
-	if (cmd->second.m_Plugin == nullptr)
-	{
-		// This is a built-in command
-		return false;
 	}
 
 	// Ask plugins first if a command is okay to execute the console command:
@@ -1615,7 +1707,12 @@ bool cPluginManager::ExecuteConsoleCommand(const AStringVector & a_Split, cComma
 		return (res == crExecuted);
 	}
 
-	return cmd->second.m_Handler->ExecuteCommand(a_Split, nullptr, a_Command, &a_Output);
+	if (Handler == nullptr)
+	{
+		return false;
+	}
+
+	return Handler->ExecuteCommand(a_Split, nullptr, a_Command, &a_Output);
 }
 
 
@@ -1624,14 +1721,24 @@ bool cPluginManager::ExecuteConsoleCommand(const AStringVector & a_Split, cComma
 
 void cPluginManager::TabCompleteCommand(const AString & a_Text, AStringVector & a_Results, cPlayer * a_Player)
 {
-	for (auto & Command : m_Commands)
+	std::vector<std::pair<AString, AString>> CommandsSnapshot;
+	{
+		cCSLock Lock(m_CS);
+		CommandsSnapshot.reserve(m_Commands.size());
+		for (const auto & Command : m_Commands)
+		{
+			CommandsSnapshot.emplace_back(Command.first, Command.second.m_Permission);
+		}
+	}
+
+	for (const auto & Command : CommandsSnapshot)
 	{
 		if (NoCaseCompare(Command.first.substr(0, a_Text.length()), a_Text) != 0)
 		{
 			// Command name doesn't match
 			continue;
 		}
-		if ((a_Player != nullptr) && !a_Player->HasPermission(Command.second.m_Permission))
+		if ((a_Player != nullptr) && !a_Player->HasPermission(Command.second))
 		{
 			// Player doesn't have permission for the command
 			continue;
@@ -1675,13 +1782,21 @@ bool cPluginManager::IsValidHookType(int a_HookType)
 
 bool cPluginManager::DoWithPlugin(const AString & a_PluginName, cPluginCallback a_Callback)
 {
-	// TODO: Implement locking for plugins
-	for (auto & plugin: m_Plugins)
+	cPluginPtr TargetPlugin;
 	{
-		if (plugin->GetName() == a_PluginName)
+		cCSLock Lock(m_CS);
+		for (auto & plugin: m_Plugins)
 		{
-			return a_Callback(*plugin);
+			if (plugin->GetName() == a_PluginName)
+			{
+				TargetPlugin = plugin;
+				break;
+			}
 		}
+	}
+	if (TargetPlugin != nullptr)
+	{
+		return a_Callback(*TargetPlugin);
 	}
 	return false;
 }
@@ -1692,8 +1807,12 @@ bool cPluginManager::DoWithPlugin(const AString & a_PluginName, cPluginCallback 
 
 bool cPluginManager::ForEachPlugin(cPluginCallback a_Callback)
 {
-	// TODO: Implement locking for plugins
-	for (auto & plugin: m_Plugins)
+	cPluginPtrs PluginsSnapshot;
+	{
+		cCSLock Lock(m_CS);
+		PluginsSnapshot = m_Plugins;
+	}
+	for (auto & plugin: PluginsSnapshot)
 	{
 		if (a_Callback(*plugin))
 		{
@@ -1709,7 +1828,7 @@ bool cPluginManager::ForEachPlugin(cPluginCallback a_Callback)
 
 AString cPluginManager::GetPluginFolderName(const AString & a_PluginName)
 {
-	// TODO: Implement locking for plugins
+	cCSLock Lock(m_CS);
 	for (auto & plugin: m_Plugins)
 	{
 		if (plugin->GetName() == a_PluginName)
@@ -1731,6 +1850,7 @@ void cPluginManager::AddHook(cPlugin * a_Plugin, int a_Hook)
 		LOGWARN("Called cPluginManager::AddHook() with a_Plugin == nullptr");
 		return;
 	}
+	cCSLock Lock(m_CS);
 	PluginList & Plugins = m_Hooks[a_Hook];
 	if (std::find(Plugins.cbegin(), Plugins.cend(), a_Plugin) == Plugins.cend())
 	{
@@ -1744,6 +1864,7 @@ void cPluginManager::AddHook(cPlugin * a_Plugin, int a_Hook)
 
 size_t cPluginManager::GetNumPlugins(void) const
 {
+	cCSLock Lock(m_CS);
 	return m_Plugins.size();
 }
 
@@ -1753,6 +1874,7 @@ size_t cPluginManager::GetNumPlugins(void) const
 
 size_t cPluginManager::GetNumLoadedPlugins(void) const
 {
+	cCSLock Lock(m_CS);
 	size_t res = 0;
 	for (auto & plugin: m_Plugins)
 	{

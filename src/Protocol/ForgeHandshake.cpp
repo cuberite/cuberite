@@ -67,7 +67,7 @@ void cForgeHandshake::SetError(const AString & message)
 void cForgeHandshake::AugmentServerListPing(cClientHandle & a_Client, Json::Value & a_ResponseValue)
 {
 	auto ProtocolVersion = a_Client.GetProtocolVersion();
-	auto & Mods = cRoot::Get()->GetServer()->GetRegisteredForgeMods(ProtocolVersion);
+	const auto Mods = cRoot::Get()->GetServer()->GetRegisteredForgeMods(ProtocolVersion);
 
 	if (Mods.empty())
 	{
