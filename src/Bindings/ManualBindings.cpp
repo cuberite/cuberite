@@ -823,7 +823,7 @@ static int tolua_cFile_GetSize(lua_State * tolua_S)
 	// Execute:
 	AString Path;
 	VERIFY(L.GetStackValues(2, Path));
-	L.Push(cFile::GetSize(Path));
+	L.Push(static_cast<double>(cFile::GetSize(Path)));
 	return 1;
 }
 

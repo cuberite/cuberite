@@ -82,10 +82,10 @@ protected:
 	event_base * m_EventBase;
 
 	/** Container for all client connections, including ones with pending-connect. */
-	cTCPLinkPtrs m_Connections;
+	cTCPLinkPtrs m_Connections TSA_GUARDED_BY(m_CS);
 
 	/** Container for all servers that are currently active. */
-	cServerHandlePtrs m_Servers;
+	cServerHandlePtrs m_Servers TSA_GUARDED_BY(m_CS);
 
 	/** Mutex protecting all containers against multithreaded access. */
 	cCriticalSection m_CS;

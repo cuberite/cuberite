@@ -106,23 +106,25 @@ void cNetworkSingleton::Terminate(void)
 	event_base_loopbreak(m_EventBase);
 	m_EventLoopThread.join();
 
-	// Close all open connections:
+	// Close all open connections outside m_CS so Close() -> RemoveLink or RemoveServer never nests locks:
+	cTCPLinkPtrs Conns;
+	cServerHandlePtrs Servers;
 	{
 		cCSLock Lock(m_CS);
-		// Must take copies because Close will modify lists
-		auto Conns = m_Connections;
-		for (auto & Conn : Conns)
-		{
-			Conn->Close();
-		}
-
-		auto Servers = m_Servers;
-		for (auto & Server : Servers)
-		{
-			Server->Close();
-		}
-
-		// Closed handles should have removed themself
+		Conns = m_Connections;
+		Servers = m_Servers;
+	}
+	for (auto & Conn : Conns)
+	{
+		Conn->Close();
+	}
+	for (auto & Server : Servers)
+	{
+		Server->Close();
+	}
+	{
+		cCSLock Lock(m_CS);
+		// Closed handles should have removed themselves:
 		ASSERT(m_Connections.empty());
 		ASSERT(m_Servers.empty());
 	}
