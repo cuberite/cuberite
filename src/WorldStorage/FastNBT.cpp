@@ -5,6 +5,7 @@
 
 #include "Globals.h"
 #include "FastNBT.h"
+#include "../FormalKernels.h"
 
 
 
@@ -357,15 +358,15 @@ eNBTParseError cParsedNBT::ReadScalarTag(void)
 			NEEDBYTES(4, eNBTParseError::npArrayMissingLength);
 			int len = NetworkBufToHost<int>(m_Data.data() + m_Pos);
 			m_Pos += 4;
-			if (len < 0)
+			size_t ByteLen = 0;
+			if (!FormalKernels::CheckNbtArrayBounds(m_Pos, m_Data.size(), len, 1, ByteLen))
 			{
 				// Invalid length
 				return eNBTParseError::npArrayInvalidLength;
 			}
-			NEEDBYTES(len, eNBTParseError::npArrayInvalidLength);
-			Tag.m_DataLength = static_cast<size_t>(len);
+			Tag.m_DataLength = ByteLen;
 			Tag.m_DataStart = m_Pos;
-			m_Pos += static_cast<size_t>(len);
+			m_Pos += ByteLen;
 			return eNBTParseError::npSuccess;
 		}
 
@@ -374,12 +375,12 @@ eNBTParseError cParsedNBT::ReadScalarTag(void)
 			NEEDBYTES(4, eNBTParseError::npArrayMissingLength);
 			int len = NetworkBufToHost<int>(m_Data.data() + m_Pos);
 			m_Pos += 4;
-			if ((len < 0) || (static_cast<size_t>(len) > (m_Data.size() - m_Pos) / 4))
+			size_t ByteLen = 0;
+			if (!FormalKernels::CheckNbtArrayBounds(m_Pos, m_Data.size(), len, 4, ByteLen))
 			{
 				// Invalid length
 				return eNBTParseError::npArrayInvalidLength;
 			}
-			const size_t ByteLen = static_cast<size_t>(len) * 4;
 			Tag.m_DataLength = ByteLen;
 			Tag.m_DataStart = m_Pos;
 			m_Pos += ByteLen;

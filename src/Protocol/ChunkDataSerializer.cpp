@@ -3,6 +3,7 @@
 #include "Protocol_1_8.h"
 #include "Protocol_1_9.h"
 #include "../ClientHandle.h"
+#include "../FormalKernels.h"
 #include "../WorldStorage/FastNBT.h"
 
 #include "Palettes/Upgrade.h"
@@ -530,7 +531,7 @@ inline void cChunkDataSerializer::WriteBlockSectionSeamless(const ChunkBlockData
 	// We shift a UInt64 by a_BitsPerEntry, the latter cannot be too big:
 	ASSERT(a_BitsPerEntry < 64);
 
-	UInt64 Buffer = 0;  // A buffer to compose multiple smaller bitsizes into one 64-bit number
+	uint64_t Buffer = 0;  // A buffer to compose multiple smaller bitsizes into one 64-bit number
 	unsigned char BitIndex = 0;  // The bit-position in Buffer that represents where to write next
 
 	const bool BlocksExist = a_Blocks != nullptr;
@@ -542,24 +543,10 @@ inline void cChunkDataSerializer::WriteBlockSectionSeamless(const ChunkBlockData
 		const NIBBLETYPE BlockMeta = MetasExist ? cChunkDef::ExpandNibble(a_Metas->data(), Index) : 0;
 		const auto Value = Palette(BlockType, BlockMeta);
 
-		// Write as much as possible of Value, starting from BitIndex, into Buffer:
-		Buffer |= static_cast<UInt64>(Value) << BitIndex;
-
-		// The _signed_ count of bits in Value left to write
-		const auto Remaining = static_cast<char>(a_BitsPerEntry - (64 - BitIndex));
-		if (Remaining >= 0)
+		uint64_t FlushedWord = 0;
+		if (FormalKernels::PackChunkSectionStep(static_cast<UInt32>(Value), a_BitsPerEntry, Buffer, BitIndex, FlushedWord))
 		{
-			// There were some bits remaining: we've filled the buffer. Flush it:
-			m_Packet.WriteBEUInt64(Buffer);
-
-			// And write the remaining bits, setting the new BitIndex:
-			Buffer = static_cast<UInt64>(Value >> (a_BitsPerEntry - Remaining));
-			BitIndex = static_cast<unsigned char>(Remaining);
-		}
-		else
-		{
-			// It fit, excellent.
-			BitIndex += a_BitsPerEntry;
+			m_Packet.WriteBEUInt64(FlushedWord);
 		}
 	}
 
