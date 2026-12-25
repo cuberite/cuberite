@@ -1,0 +1,21 @@
+# Dictionary for RCON binary protocol fuzzing
+
+# Packet types (LE UInt32): 2 = command, 3 = login
+"\x02\x00\x00\x00"
+"\x03\x00\x00\x00"
+
+# Common packet lengths (LE UInt32): 10, 14, 18, 20, 30
+"\x0a\x00\x00\x00"
+"\x0e\x00\x00\x00"
+"\x12\x00\x00\x00"
+"\x14\x00\x00\x00"
+"\x1e\x00\x00\x00"
+
+# Padding / terminators
+"\x00\x00"
+
+# Default test password & commands
+"secret_rcon_password"
+"help"
+"list"
+"stop"

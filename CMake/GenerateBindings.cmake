@@ -113,4 +113,8 @@ function(enable_bindings_generation)
 		WORKING_DIRECTORY ${BINDINGS_FOLDER}
 		DEPENDS ${BINDING_DEPENDENCIES}
 	)
+
+	# Explicit target so standalone fuzz/test targets depending on generated headers
+	# (e.g. LuaState_Typedefs.inc) trigger binding generation on clean checkouts:
+	add_custom_target(GenerateBindings DEPENDS ${BINDING_OUTPUTS})
 endfunction()

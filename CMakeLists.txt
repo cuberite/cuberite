@@ -11,6 +11,8 @@ project(
 	LANGUAGES C CXX
 )
 
+option(BUILD_FUZZERS "Enables libFuzzer fuzzing targets to be built (requires Clang)" OFF)
+set(FUZZ_SANITIZERS "address,undefined" CACHE STRING "Comma-separated sanitizers enabled when BUILD_FUZZERS is ON")
 option(BUILD_TOOLS "Sets up additional executables to be built along with the server" OFF)
 option(BUILD_UNSTABLE_TOOLS "Sets up yet more executables to be built, these can be broken and generally are obsolete" OFF)
 option(NO_NATIVE_OPTIMIZATION "Disables CPU-specific optimisations for the current machine, allows use on other CPUs of the same platform" OFF)
@@ -43,7 +45,23 @@ if(NOT DEFINED CMAKE_POLICY_VERSION_MINIMUM)
 	set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 endif()
 
+if(BUILD_FUZZERS)
+	if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+		message(FATAL_ERROR "BUILD_FUZZERS requires Clang (set -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++)")
+	endif()
+	set(WHOLE_PROGRAM_OPTIMISATION OFF)
+	set(FUZZ_COMPILE_FLAGS "-fsanitize=fuzzer-no-link,${FUZZ_SANITIZERS}" "-fno-omit-frame-pointer" "-g")
+	set(FUZZ_LINK_FLAGS "-fsanitize=${FUZZ_SANITIZERS}")
+	add_compile_options(${FUZZ_COMPILE_FLAGS})
+	add_link_options(${FUZZ_LINK_FLAGS})
+endif()
+
 build_dependencies()
+
+if(BUILD_FUZZERS AND TARGET lualib)
+	# Lua 5.1.4's ltable.c intentionally casts out-of-range doubles to int to check integer keys:
+	target_compile_options(lualib PRIVATE -fno-sanitize=float-cast-overflow)
+endif()
 
 add_executable(${CMAKE_PROJECT_NAME})
 add_subdirectory(src)
@@ -93,6 +111,13 @@ if(SELF_TEST)
 	add_subdirectory(tests)
 endif()
 
+enable_bindings_generation()
+
+if(BUILD_FUZZERS)
+	message(STATUS "Fuzzers enabled (sanitizers: ${FUZZ_SANITIZERS})")
+	add_subdirectory(fuzz)
+endif()
+
 # The need for speed (in Release):
 if(WHOLE_PROGRAM_OPTIMISATION)
     include(CheckIPOSupported)
@@ -106,4 +131,3 @@ endif()
 
 emit_fixups()
 group_sources()
-enable_bindings_generation()
