@@ -12,6 +12,7 @@ rules:
         - SetFlags.cmake
         - CMake/**
         - fuzz/CMakeLists.txt
+        - fuzz_deps/CMakeLists.txt
         - Tools/**/CMakeLists.txt
     patterns:
       - pattern-regex: '(^|[\s"])(-ffinite-math-only|-Ofast)([\s"]|$)'
