@@ -33,4 +33,4 @@ jobs:
           --severity=ERROR
           --error
           --metrics=off
-          src/ Tools/ CMakeLists.txt SetFlags.cmake CMake/
+          src/ Tools/ CMakeLists.txt SetFlags.cmake CMake/ fuzz/CMakeLists.txt
