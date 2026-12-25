@@ -7,6 +7,7 @@
 #include "ServerHandleImpl.h"
 #include "TCPLinkImpl.h"
 #include "NetworkSingleton.h"
+#include "SocketError.h"
 
 
 
@@ -144,13 +145,13 @@ bool cServerHandleImpl::Listen(UInt16 a_Port)
 	{
 		// Failed to create IPv6 socket, create an IPv4 one instead:
 		err = EVUTIL_SOCKET_ERROR();
-		LOGD("Failed to create IPv6 MainSock: %d (%s)", err, evutil_socket_error_to_string(err));
+		LOGD("Failed to create IPv6 MainSock: %d (%s)", err, SocketErrorToString(err).c_str());
 		MainSock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
 		if (!ServerHandleImplHelper::IsValidSocket(MainSock))
 		{
 			m_ErrorCode = EVUTIL_SOCKET_ERROR();
 			m_ErrorMsg = fmt::format(FMT_STRING("Cannot create a server socket for port {}: {} ({})"),
-				a_Port, m_ErrorCode, evutil_socket_error_to_string(m_ErrorCode)
+				a_Port, m_ErrorCode, SocketErrorToString(m_ErrorCode)
 			);
 			return false;
 		}
@@ -160,7 +161,7 @@ bool cServerHandleImpl::Listen(UInt16 a_Port)
 		{
 			m_ErrorCode = EVUTIL_SOCKET_ERROR();
 			m_ErrorMsg = fmt::format(FMT_STRING("Port {} cannot be made reusable: {} ({}). Restarting the server might not work."),
-				a_Port, m_ErrorCode, evutil_socket_error_to_string(m_ErrorCode)
+				a_Port, m_ErrorCode, SocketErrorToString(m_ErrorCode)
 			);
 			LOG("%s", m_ErrorMsg);
 		}
@@ -174,7 +175,7 @@ bool cServerHandleImpl::Listen(UInt16 a_Port)
 		{
 			m_ErrorCode = EVUTIL_SOCKET_ERROR();
 			m_ErrorMsg = fmt::format(FMT_STRING("Cannot bind IPv4 socket to port {}: {} ({})"),
-				a_Port, m_ErrorCode, evutil_socket_error_to_string(m_ErrorCode)
+				a_Port, m_ErrorCode, SocketErrorToString(m_ErrorCode)
 			);
 			evutil_closesocket(MainSock);
 			return false;
@@ -198,7 +199,7 @@ bool cServerHandleImpl::Listen(UInt16 a_Port)
 		{
 			m_ErrorCode = EVUTIL_SOCKET_ERROR();
 			m_ErrorMsg = fmt::format(FMT_STRING("Port {} cannot be made reusable: {} ({}). Restarting the server might not work."),
-				a_Port, m_ErrorCode, evutil_socket_error_to_string(m_ErrorCode)
+				a_Port, m_ErrorCode, SocketErrorToString(m_ErrorCode)
 			);
 			LOG("%s", m_ErrorMsg);
 		}
@@ -211,7 +212,7 @@ bool cServerHandleImpl::Listen(UInt16 a_Port)
 		if (bind(MainSock, reinterpret_cast<const sockaddr *>(&name), sizeof(name)) != 0)
 		{
 			m_ErrorCode = EVUTIL_SOCKET_ERROR();
-			m_ErrorMsg = fmt::format(FMT_STRING("Cannot bind IPv6 socket to port {}: {} ({})"), a_Port, m_ErrorCode, evutil_socket_error_to_string(m_ErrorCode));
+			m_ErrorMsg = fmt::format(FMT_STRING("Cannot bind IPv6 socket to port {}: {} ({})"), a_Port, m_ErrorCode, SocketErrorToString(m_ErrorCode));
 			evutil_closesocket(MainSock);
 			return false;
 		}
@@ -219,14 +220,14 @@ bool cServerHandleImpl::Listen(UInt16 a_Port)
 	if (evutil_make_socket_nonblocking(MainSock) != 0)
 	{
 		m_ErrorCode = EVUTIL_SOCKET_ERROR();
-		m_ErrorMsg = fmt::format(FMT_STRING("Cannot make socket on port {} non-blocking: {} ({})"), a_Port, m_ErrorCode, evutil_socket_error_to_string(m_ErrorCode));
+		m_ErrorMsg = fmt::format(FMT_STRING("Cannot make socket on port {} non-blocking: {} ({})"), a_Port, m_ErrorCode, SocketErrorToString(m_ErrorCode));
 		evutil_closesocket(MainSock);
 		return false;
 	}
 	if (listen(MainSock, SOMAXCONN) != 0)
 	{
 		m_ErrorCode = EVUTIL_SOCKET_ERROR();
-		m_ErrorMsg = fmt::format(FMT_STRING("Cannot listen on port {}: {} ({})"), a_Port, m_ErrorCode, evutil_socket_error_to_string(m_ErrorCode));
+		m_ErrorMsg = fmt::format(FMT_STRING("Cannot listen on port {}: {} ({})"), a_Port, m_ErrorCode, SocketErrorToString(m_ErrorCode));
 		evutil_closesocket(MainSock);
 		return false;
 	}
@@ -234,7 +235,7 @@ bool cServerHandleImpl::Listen(UInt16 a_Port)
 	if (m_ConnListener == nullptr)
 	{
 		m_ErrorCode = EVUTIL_SOCKET_ERROR();
-		m_ErrorMsg = fmt::format(FMT_STRING("Cannot create event listener on port {}: {} ({})"), a_Port, m_ErrorCode, evutil_socket_error_to_string(m_ErrorCode));
+		m_ErrorMsg = fmt::format(FMT_STRING("Cannot create event listener on port {}: {} ({})"), a_Port, m_ErrorCode, SocketErrorToString(m_ErrorCode));
 		evutil_closesocket(MainSock);
 		return false;
 	}
@@ -252,7 +253,7 @@ bool cServerHandleImpl::Listen(UInt16 a_Port)
 	if (!ServerHandleImplHelper::IsValidSocket(SecondSock))
 	{
 		err = EVUTIL_SOCKET_ERROR();
-		LOGD("socket(AF_INET, ...) failed for secondary socket: %d, %s", err, evutil_socket_error_to_string(err));
+		LOGD("socket(AF_INET, ...) failed for secondary socket: %d, %s", err, SocketErrorToString(err).c_str());
 		return true;  // Report as success, the primary socket is working
 	}
 
@@ -261,7 +262,7 @@ bool cServerHandleImpl::Listen(UInt16 a_Port)
 	{
 		m_ErrorCode = EVUTIL_SOCKET_ERROR();
 		m_ErrorMsg = fmt::format(FMT_STRING("Port {} cannot be made reusable (second socket): {} ({}). Restarting the server might not work."),
-			a_Port, m_ErrorCode, evutil_socket_error_to_string(m_ErrorCode)
+			a_Port, m_ErrorCode, SocketErrorToString(m_ErrorCode)
 		);
 		LOG("%s", m_ErrorMsg);
 	}
@@ -270,7 +271,7 @@ bool cServerHandleImpl::Listen(UInt16 a_Port)
 	if (evutil_make_socket_nonblocking(SecondSock) != 0)
 	{
 		err = EVUTIL_SOCKET_ERROR();
-		LOGD("evutil_make_socket_nonblocking() failed for secondary socket: %d, %s", err, evutil_socket_error_to_string(err));
+		LOGD("evutil_make_socket_nonblocking() failed for secondary socket: %d, %s", err, SocketErrorToString(err).c_str());
 		evutil_closesocket(SecondSock);
 		return true;  // Report as success, the primary socket is working
 	}
@@ -283,7 +284,7 @@ bool cServerHandleImpl::Listen(UInt16 a_Port)
 	if (bind(SecondSock, reinterpret_cast<const sockaddr *>(&name), sizeof(name)) != 0)
 	{
 		err = EVUTIL_SOCKET_ERROR();
-		LOGD("Cannot bind secondary socket to port %d: %d (%s)", a_Port, err, evutil_socket_error_to_string(err));
+		LOGD("Cannot bind secondary socket to port %d: %d (%s)", a_Port, err, SocketErrorToString(err).c_str());
 		evutil_closesocket(SecondSock);
 		return true;  // Report as success, the primary socket is working
 	}
@@ -291,7 +292,7 @@ bool cServerHandleImpl::Listen(UInt16 a_Port)
 	if (listen(SecondSock, SOMAXCONN) != 0)
 	{
 		err = EVUTIL_SOCKET_ERROR();
-		LOGD("Cannot listen on secondary socket on port %d: %d (%s)", a_Port, err, evutil_socket_error_to_string(err));
+		LOGD("Cannot listen on secondary socket on port %d: %d (%s)", a_Port, err, SocketErrorToString(err).c_str());
 		evutil_closesocket(SecondSock);
 		return true;  // Report as success, the primary socket is working
 	}

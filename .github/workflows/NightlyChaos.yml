@@ -1,0 +1,108 @@
+name: Nightly Live Chaos Fuzzing
+
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tsan-chaos:
+    name: TSan + Lockdep Live Chaos Fuzzing (Clang)
+    timeout-minutes: 60
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: 'recursive'
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: sudo apt-get update && sudo apt-get install -y ninja-build clang lld llvm python3
+
+      - name: Configure CMake (TSan + Lockdep)
+        run: |
+          cmake -B build-tsan -G Ninja \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_C_FLAGS="-fsanitize=thread -fno-omit-frame-pointer" \
+            -DCMAKE_CXX_FLAGS="-fsanitize=thread -fno-omit-frame-pointer" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld -fsanitize=thread" \
+            -DCUBERITE_ENABLE_LOCKDEP=ON \
+            -DWHOLE_PROGRAM_OPTIMISATION=OFF \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+
+      - name: Build Cuberite server (TSan + Lockdep)
+        run: ninja -C build-tsan Cuberite
+
+      - name: Run TSan + Lockdep live chaos fuzzer (30s, HTTPS + Lockdep)
+        run: |
+          python3 fuzz/tsan_chaos_fuzzer.py \
+            --binary build-tsan/Server/Cuberite \
+            --workdir /tmp/cuberite-tsan-chaos \
+            --duration 30 \
+            --sanitizer tsan \
+            --enable-https \
+            --lockdep
+
+      - name: Upload TSan chaos logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tsan-chaos-logs
+          path: |
+            /tmp/cuberite-tsan-chaos/server.log
+            /tmp/cuberite-tsan-chaos/tsan.log*
+          if-no-files-found: ignore
+
+  asan-ubsan-chaos:
+    name: ASan + UBSan Live Chaos Fuzzing (Clang)
+    timeout-minutes: 60
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: 'recursive'
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: sudo apt-get update && sudo apt-get install -y ninja-build clang lld llvm python3
+
+      - name: Configure CMake (ASan + UBSan)
+        run: |
+          cmake -B build-asan -G Ninja \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-sanitize=float-cast-overflow,signed-integer-overflow -fno-omit-frame-pointer" \
+            -DCMAKE_CXX_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer" \
+            -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld -fsanitize=address,undefined" \
+            -DWHOLE_PROGRAM_OPTIMISATION=OFF \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+
+      - name: Build Cuberite server (ASan + UBSan)
+        run: ninja -C build-asan Cuberite
+
+      - name: Run ASan + UBSan live chaos fuzzer (30s, HTTPS + Auth Mock)
+        run: |
+          python3 fuzz/tsan_chaos_fuzzer.py \
+            --binary build-asan/Server/Cuberite \
+            --workdir /tmp/cuberite-asan-chaos \
+            --duration 30 \
+            --sanitizer asan \
+            --enable-https \
+            --enable-auth-mock
+
+      - name: Upload ASan + UBSan chaos logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: asan-ubsan-chaos-logs
+          path: |
+            /tmp/cuberite-asan-chaos/server.log
+          if-no-files-found: ignore

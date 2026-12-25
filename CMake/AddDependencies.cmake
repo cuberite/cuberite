@@ -83,6 +83,27 @@ function(build_dependencies)
 		target_link_libraries(sqlite3 PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
 	endif()
 
+	# On Windows, wire up the std::mutex-based MBEDTLS_THREADING_ALT backend for all
+	# executables linking mbedcrypto/mbedx509/mbedtls so TLS 1.3 and PSA crypto are
+	# thread-safe before any mbedTLS API (including RSA/DRBG/PSA init) runs:
+	if (WIN32 AND TARGET mbedcrypto)
+		target_include_directories(mbedcrypto PUBLIC "${PROJECT_SOURCE_DIR}/CMake")
+		add_library(mbedtls_threading_alt OBJECT EXCLUDE_FROM_ALL
+			"${PROJECT_SOURCE_DIR}/src/mbedTLS++/MbedTlsThreading.cpp"
+		)
+		set_target_properties(mbedtls_threading_alt PROPERTIES FOLDER Libraries)
+		target_include_directories(mbedtls_threading_alt PRIVATE
+			"${PROJECT_SOURCE_DIR}/lib/mbedtls/include"
+			"${PROJECT_SOURCE_DIR}/CMake"
+		)
+		target_compile_definitions(mbedtls_threading_alt PRIVATE
+			MBEDTLS_USER_CONFIG_FILE="${PROJECT_SOURCE_DIR}/CMake/mbedtls_user_config.h"
+		)
+		target_sources(mbedcrypto INTERFACE
+			$<$<STREQUAL:$<TARGET_PROPERTY:TYPE>,EXECUTABLE>:$<TARGET_OBJECTS:mbedtls_threading_alt>>
+		)
+	endif()
+
 	if (WIN32)
 		add_subdirectory(lib/luaproxy)
 	endif()

@@ -34,6 +34,7 @@ target_sources(
 	Queue.h
 	ServerHandleImpl.h
 	SleepResolutionBooster.h
+	SocketError.h
 	StackTrace.h
 	StartAsService.h
 	Stopwatch.h

@@ -10,6 +10,9 @@
 #if defined(MBEDTLS_PSA_CRYPTO_C)
 	#include "psa/crypto.h"
 #endif
+#if defined(MBEDTLS_THREADING_ALT)
+	extern "C" void CuberiteInitMbedTlsThreading(void);
+#endif
 
 
 
@@ -19,6 +22,9 @@ cSslContext::cSslContext(void) :
 	m_IsValid(false),
 	m_HasHandshaken(false)
 {
+	#if defined(MBEDTLS_THREADING_ALT)
+		CuberiteInitMbedTlsThreading();
+	#endif
 	#if defined(MBEDTLS_PSA_CRYPTO_C)
 		struct sPsaInitState
 		{

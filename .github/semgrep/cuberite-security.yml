@@ -103,9 +103,9 @@ rules:
   - id: cuberite-mt-unsafe-socket-strerror
     message: >
       evutil_socket_error_to_string() wraps strerror() on Linux, which is not thread-safe across
-      concurrent network threads. Consider migrating to a strerror_r() helper.
+      concurrent network threads. Use SocketErrorToString() from OSSupport/SocketError.h instead.
     languages: [cpp]
-    severity: WARNING
+    severity: ERROR
     paths:
       include:
         - src/OSSupport/**

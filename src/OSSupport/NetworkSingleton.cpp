@@ -7,6 +7,7 @@
 #include "Globals.h"
 #include "NetworkSingleton.h"
 #include "Network.h"
+#include "SocketError.h"
 #include <event2/thread.h>
 #include <event2/bufferevent.h>
 #include <event2/listener.h>
@@ -57,7 +58,7 @@ void cNetworkSingleton::Initialise(void)
 		if (res != 0)
 		{
 			int err = WSAGetLastError();
-			LOGWARNING("WSAStartup failed: %d, WSAGLE = %d (%s)", res, err, evutil_socket_error_to_string(err));
+			LOGWARNING("WSAStartup failed: %d, WSAGLE = %d (%s)", res, err, SocketErrorToString(err).c_str());
 			exit(1);
 		}
 	#endif  // _WIN32

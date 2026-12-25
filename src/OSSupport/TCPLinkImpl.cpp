@@ -4,10 +4,12 @@
 // Implements the cTCPLinkImpl class implementing the TCP link functionality
 
 #include "Globals.h"
+#include <cerrno>
 #include "TCPLinkImpl.h"
 #include "../mbedTLS++/SslConfig.h"
 #include "NetworkSingleton.h"
 #include "ServerHandleImpl.h"
+#include "SocketError.h"
 #include "event2/buffer.h"
 
 
@@ -45,8 +47,16 @@ cTCPLinkImpl::cTCPLinkImpl(
 	m_RemotePort(0),
 	m_ShouldShutdown(false)
 {
-	// Update the endpoint addresses:
-	UpdateLocalAddress();
+	if (m_BufferEvent == nullptr)
+	{
+		LOGWARNING("cTCPLinkImpl: bufferevent_socket_new() failed for accepted socket.");
+		evutil_closesocket(a_Socket);
+	}
+	else
+	{
+		// Update the endpoint addresses:
+		UpdateLocalAddress();
+	}
 	UpdateAddress(a_Address, a_AddrLen, m_RemoteIP, m_RemotePort);
 }
 
@@ -64,7 +74,10 @@ cTCPLinkImpl::~cTCPLinkImpl()
 	}
 	TlsCtx.reset();
 
-	bufferevent_free(m_BufferEvent);
+	if (m_BufferEvent != nullptr)
+	{
+		bufferevent_free(m_BufferEvent);
+	}
 }
 
 
@@ -78,6 +91,12 @@ cTCPLinkImplPtr cTCPLinkImpl::Connect(const AString & a_Host, UInt16 a_Port, cTC
 
 	// Create a new link:
 	cTCPLinkImplPtr res{new cTCPLinkImpl(a_Host, std::move(a_LinkCallbacks))};  // Cannot use std::make_shared here, constructor is not accessible
+	if (res->m_BufferEvent == nullptr)
+	{
+		LOGWARNING("cTCPLinkImpl: bufferevent_socket_new() failed for outgoing connection to %s:%u.", a_Host.c_str(), a_Port);
+		a_ConnectCallbacks->OnError(ENOMEM, SocketErrorToString(ENOMEM));
+		return nullptr;
+	}
 	res->m_ConnectCallbacks = std::move(a_ConnectCallbacks);
 	cNetworkSingleton::Get().AddLink(res);
 	res->m_Callbacks->OnLinkCreated(res);
@@ -105,6 +124,11 @@ cTCPLinkImplPtr cTCPLinkImpl::Connect(const AString & a_Host, UInt16 a_Port, cTC
 			// Make sure connect is only completed once
 			if (!m_IsConnecting)
 			{
+				if (m_Link->m_BufferEvent == nullptr)
+				{
+					m_Link->GetCallbacks()->OnError(ENOMEM, SocketErrorToString(ENOMEM));
+					return;
+				}
 				int ErrCode = bufferevent_socket_connect(m_Link->m_BufferEvent, a_IP, size);
 				if (ErrCode == 0)
 				{
@@ -112,7 +136,7 @@ cTCPLinkImplPtr cTCPLinkImpl::Connect(const AString & a_Host, UInt16 a_Port, cTC
 				}
 				else
 				{
-					m_Link->GetCallbacks()->OnError(ErrCode, evutil_socket_error_to_string(ErrCode));
+					m_Link->GetCallbacks()->OnError(ErrCode, SocketErrorToString(ErrCode));
 				}
 			}
 		}
@@ -163,6 +187,12 @@ cTCPLinkImplPtr cTCPLinkImpl::Connect(const AString & a_Host, UInt16 a_Port, cTC
 
 void cTCPLinkImpl::Enable(cTCPLinkImplPtr a_Self)
 {
+	if (m_BufferEvent == nullptr)
+	{
+		LOGWARNING("cTCPLinkImpl::Enable(): Cannot enable link with null bufferevent.");
+		return;
+	}
+
 	// Take hold of a shared copy of self, to keep as long as the callbacks are coming:
 	{
 		cCSLock Lock(m_CS);
@@ -180,6 +210,10 @@ void cTCPLinkImpl::Enable(cTCPLinkImplPtr a_Self)
 
 bool cTCPLinkImpl::Send(const void * a_Data, size_t a_Length)
 {
+	if (m_BufferEvent == nullptr)
+	{
+		return false;
+	}
 	if (m_ShouldShutdown.load(std::memory_order_acquire))
 	{
 		LOGD("%s: Cannot send data, the link is already shut down.", __FUNCTION__);
@@ -222,6 +256,11 @@ void cTCPLinkImpl::Shutdown(void)
 		TlsCtx->ShutdownAndDetach();
 	}
 
+	if (m_BufferEvent == nullptr)
+	{
+		return;
+	}
+
 	// If there's no outgoing data, shutdown the socket directly:
 	if (evbuffer_get_length(bufferevent_get_output(m_BufferEvent)) == 0)
 	{
@@ -250,7 +289,10 @@ void cTCPLinkImpl::Close(void)
 	}
 
 	// Disable all events on the socket, but keep it alive:
-	bufferevent_disable(m_BufferEvent, EV_READ | EV_WRITE);
+	if (m_BufferEvent != nullptr)
+	{
+		bufferevent_disable(m_BufferEvent, EV_READ | EV_WRITE);
+	}
 	if (m_Server == nullptr)
 	{
 		cNetworkSingleton::Get().RemoveLink(this);
@@ -272,6 +314,11 @@ AString cTCPLinkImpl::StartTLSClient(
 	cX509CertPtr a_TrustedRootCAs
 )
 {
+	if (m_BufferEvent == nullptr)
+	{
+		return "Link is not initialized";
+	}
+
 	// Check preconditions:
 	{
 		cCSLock Lock(m_CS);
@@ -344,6 +391,11 @@ AString cTCPLinkImpl::StartTLSServer(
 	const AString & a_StartTLSData
 )
 {
+	if (m_BufferEvent == nullptr)
+	{
+		return "Link is not initialized";
+	}
+
 	// Check preconditions:
 	{
 		cCSLock Lock(m_CS);
@@ -378,18 +430,15 @@ AString cTCPLinkImpl::StartTLSServer(
 		m_TlsContext = TlsCtx;
 	}
 
-	// Push the initial data (keep local reference in case callbacks close the link):
-	TlsCtx->StoreReceivedData(a_StartTLSData.data(), a_StartTLSData.size());
-
-	// Start the handshake if TLS is still active and has not already completed:
-	cLinkTlsContextPtr ActiveTls;
+	// Push any initial data (which also drives the handshake and flushes buffers),
+	// or start the handshake directly if no initial bytes were buffered:
+	if (!a_StartTLSData.empty())
 	{
-		cCSLock Lock(m_CS);
-		ActiveTls = m_TlsContext;
+		TlsCtx->StoreReceivedData(a_StartTLSData.data(), a_StartTLSData.size());
 	}
-	if (ActiveTls != nullptr)
+	else
 	{
-		ActiveTls->TryFinishHandshaking();
+		TlsCtx->TryFinishHandshaking();
 	}
 	return {};
 }
@@ -505,11 +554,11 @@ void cTCPLinkImpl::EventCallback(bufferevent * a_BufferEvent, short a_What, void
 				// This could be a DNS failure
 				err = bufferevent_socket_get_dns_error(a_BufferEvent);
 			}
-			Self->m_ConnectCallbacks->OnError(err, evutil_socket_error_to_string(err));
+			Self->m_ConnectCallbacks->OnError(err, SocketErrorToString(err));
 		}
 		else
 		{
-			Self->m_Callbacks->OnError(err, evutil_socket_error_to_string(err));
+			Self->m_Callbacks->OnError(err, SocketErrorToString(err));
 		}
 		if (Self->m_Server == nullptr)
 		{
@@ -636,6 +685,10 @@ void cTCPLinkImpl::UpdateAddress(const sockaddr * a_Address, socklen_t a_AddrLen
 
 void cTCPLinkImpl::UpdateLocalAddress(void)
 {
+	if (m_BufferEvent == nullptr)
+	{
+		return;
+	}
 	sockaddr_storage sa = {};
 	socklen_t salen = static_cast<socklen_t>(sizeof(sa));
 	if (getsockname(bufferevent_getfd(m_BufferEvent), reinterpret_cast<sockaddr *>(&sa), &salen) == 0)
@@ -650,6 +703,10 @@ void cTCPLinkImpl::UpdateLocalAddress(void)
 
 void cTCPLinkImpl::UpdateRemoteAddress(void)
 {
+	if (m_BufferEvent == nullptr)
+	{
+		return;
+	}
 	sockaddr_storage sa = {};
 	socklen_t salen = static_cast<socklen_t>(sizeof(sa));
 	if (getpeername(bufferevent_getfd(m_BufferEvent), reinterpret_cast<sockaddr *>(&sa), &salen) == 0)
@@ -664,6 +721,10 @@ void cTCPLinkImpl::UpdateRemoteAddress(void)
 
 void cTCPLinkImpl::DoActualShutdown(void)
 {
+	if (m_BufferEvent == nullptr)
+	{
+		return;
+	}
 	#ifdef _WIN32
 		shutdown(bufferevent_getfd(m_BufferEvent), SD_SEND);
 	#else
@@ -678,6 +739,10 @@ void cTCPLinkImpl::DoActualShutdown(void)
 
 bool cTCPLinkImpl::SendRaw(const void * a_Data, size_t a_Length)
 {
+	if (m_BufferEvent == nullptr)
+	{
+		return false;
+	}
 	return (bufferevent_write(m_BufferEvent, a_Data, a_Length) == 0);
 }
 

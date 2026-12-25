@@ -7,6 +7,7 @@
 #include <cerrno>
 #include "UDPEndpointImpl.h"
 #include "NetworkSingleton.h"
+#include "SocketError.h"
 
 
 
@@ -391,7 +392,7 @@ void cUDPEndpointImpl::EnableBroadcasts(void)
 		if (setsockopt(m_MainSock, SOL_SOCKET, SO_BROADCAST, &broadcastChar, sizeof(broadcastChar)) == -1)
 		{
 			int err = EVUTIL_SOCKET_ERROR();
-			LOGWARNING("Cannot enable broadcasts on port %d: %d (%s)", m_Port, err, evutil_socket_error_to_string(err));
+			LOGWARNING("Cannot enable broadcasts on port %d: %d (%s)", m_Port, err, SocketErrorToString(err).c_str());
 			return;
 		}
 
@@ -401,7 +402,7 @@ void cUDPEndpointImpl::EnableBroadcasts(void)
 			if (setsockopt(m_SecondarySock, SOL_SOCKET, SO_BROADCAST, &broadcastChar, sizeof(broadcastChar)) == -1)
 			{
 				int err = EVUTIL_SOCKET_ERROR();
-				LOGWARNING("Cannot enable broadcasts on port %d (secondary): %d (%s)", m_Port, err, evutil_socket_error_to_string(err));
+				LOGWARNING("Cannot enable broadcasts on port %d (secondary): %d (%s)", m_Port, err, SocketErrorToString(err).c_str());
 			}
 		}
 		return;
@@ -413,7 +414,7 @@ void cUDPEndpointImpl::EnableBroadcasts(void)
 		if (setsockopt(m_SecondarySock, SOL_SOCKET, SO_BROADCAST, reinterpret_cast<const char *>(&broadcastInt), sizeof(broadcastInt)) == -1)
 		{
 			int err = EVUTIL_SOCKET_ERROR();
-			LOGWARNING("Cannot enable broadcasts on port %d (secondary): %d (%s)", m_Port, err, evutil_socket_error_to_string(err));
+			LOGWARNING("Cannot enable broadcasts on port %d (secondary): %d (%s)", m_Port, err, SocketErrorToString(err).c_str());
 		}
 	}
 }
@@ -442,13 +443,15 @@ void cUDPEndpointImpl::Open(UInt16 a_Port)
 		// Failed to create IPv6 socket, create an IPv4 one instead:
 		m_IsMainSockIPv6 = false;
 		err = EVUTIL_SOCKET_ERROR();
-		LOGD("UDP: Failed to create IPv6 MainSock: %d (%s)", err, evutil_socket_error_to_string(err));
+		LOGD("UDP: Failed to create IPv6 MainSock: %d (%s)", err, SocketErrorToString(err).c_str());
 		m_MainSock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
 		if (!UDPEndpointImplHelper::IsValidSocket(m_MainSock))
 		{
 			err = EVUTIL_SOCKET_ERROR();
+			m_MainSock = -1;
+			Lock.Unlock();
 			m_Callbacks.OnError(err, fmt::format(FMT_STRING("Cannot create UDP socket for port {}: {} ({})"),
-				a_Port, err, evutil_socket_error_to_string(err))
+				a_Port, err, SocketErrorToString(err))
 			);
 			return;
 		}
@@ -458,7 +461,7 @@ void cUDPEndpointImpl::Open(UInt16 a_Port)
 		{
 			err = EVUTIL_SOCKET_ERROR();
 			LOG("UDP Port %d cannot be made reusable: %d (%s). Restarting the server might not work.",
-				a_Port, err, evutil_socket_error_to_string(err)
+				a_Port, err, SocketErrorToString(err).c_str()
 			);
 		}
 
@@ -470,11 +473,12 @@ void cUDPEndpointImpl::Open(UInt16 a_Port)
 		if (bind(m_MainSock, reinterpret_cast<const sockaddr *>(&name), sizeof(name)) != 0)
 		{
 			err = EVUTIL_SOCKET_ERROR();
-			m_Callbacks.OnError(err, fmt::format(FMT_STRING("Cannot bind UDP port {}: {} ({})"),
-				a_Port, err, evutil_socket_error_to_string(err))
-			);
 			evutil_closesocket(m_MainSock);
 			m_MainSock = -1;
+			Lock.Unlock();
+			m_Callbacks.OnError(err, fmt::format(FMT_STRING("Cannot bind UDP port {}: {} ({})"),
+				a_Port, err, SocketErrorToString(err))
+			);
 			return;
 		}
 	}
@@ -496,7 +500,7 @@ void cUDPEndpointImpl::Open(UInt16 a_Port)
 		{
 			err  = EVUTIL_SOCKET_ERROR();
 			LOG("UDP Port %d cannot be made reusable: %d (%s). Restarting the server might not work.",
-				a_Port, err, evutil_socket_error_to_string(err)
+				a_Port, err, SocketErrorToString(err).c_str()
 			);
 		}
 
@@ -508,22 +512,24 @@ void cUDPEndpointImpl::Open(UInt16 a_Port)
 		if (bind(m_MainSock, reinterpret_cast<const sockaddr *>(&name), sizeof(name)) != 0)
 		{
 			err = EVUTIL_SOCKET_ERROR();
-			m_Callbacks.OnError(err, fmt::format(FMT_STRING("Cannot bind to UDP port {}: {} ({})"),
-				a_Port, err, evutil_socket_error_to_string(err))
-			);
 			evutil_closesocket(m_MainSock);
 			m_MainSock = -1;
+			Lock.Unlock();
+			m_Callbacks.OnError(err, fmt::format(FMT_STRING("Cannot bind to UDP port {}: {} ({})"),
+				a_Port, err, SocketErrorToString(err))
+			);
 			return;
 		}
 	}
 	if (evutil_make_socket_nonblocking(m_MainSock) != 0)
 	{
 		err = EVUTIL_SOCKET_ERROR();
-		m_Callbacks.OnError(err, fmt::format(FMT_STRING("Cannot make socket on UDP port {} nonblocking: {} ({})"),
-			a_Port, err, evutil_socket_error_to_string(err))
-		);
 		evutil_closesocket(m_MainSock);
 		m_MainSock = -1;
+		Lock.Unlock();
+		m_Callbacks.OnError(err, fmt::format(FMT_STRING("Cannot make socket on UDP port {} nonblocking: {} ({})"),
+			a_Port, err, SocketErrorToString(err))
+		);
 		return;
 	}
 	// Read the actual port number on which the socket is listening BEFORE registering libevent callbacks:
@@ -533,11 +539,12 @@ void cUDPEndpointImpl::Open(UInt16 a_Port)
 		if (getsockname(m_MainSock, reinterpret_cast<sockaddr *>(&name), &namelen) != 0)
 		{
 			err = EVUTIL_SOCKET_ERROR();
-			m_Callbacks.OnError(err, fmt::format(FMT_STRING("Cannot query bound UDP port {}: {} ({})"),
-				a_Port, err, evutil_socket_error_to_string(err))
-			);
 			evutil_closesocket(m_MainSock);
 			m_MainSock = -1;
+			Lock.Unlock();
+			m_Callbacks.OnError(err, fmt::format(FMT_STRING("Cannot query bound UDP port {}: {} ({})"),
+				a_Port, err, SocketErrorToString(err))
+			);
 			return;
 		}
 		switch (name.ss_family)
@@ -556,17 +563,19 @@ void cUDPEndpointImpl::Open(UInt16 a_Port)
 			}
 			default:
 			{
-				m_Callbacks.OnError(EAFNOSUPPORT, fmt::format(FMT_STRING("Unsupported address family on UDP port {}"), a_Port));
 				evutil_closesocket(m_MainSock);
 				m_MainSock = -1;
+				Lock.Unlock();
+				m_Callbacks.OnError(EAFNOSUPPORT, fmt::format(FMT_STRING("Unsupported address family on UDP port {}"), a_Port));
 				return;
 			}
 		}
 		if (m_Port == 0)
 		{
-			m_Callbacks.OnError(EINVAL, fmt::format(FMT_STRING("getsockname returned port 0 for UDP port {}"), a_Port));
 			evutil_closesocket(m_MainSock);
 			m_MainSock = -1;
+			Lock.Unlock();
+			m_Callbacks.OnError(EINVAL, fmt::format(FMT_STRING("getsockname returned port 0 for UDP port {}"), a_Port));
 			return;
 		}
 	}
@@ -574,10 +583,11 @@ void cUDPEndpointImpl::Open(UInt16 a_Port)
 	m_MainEvent = event_new(cNetworkSingleton::Get().GetEventBase(), m_MainSock, EV_READ | EV_PERSIST, RawCallback, this);
 	if (m_MainEvent == nullptr)
 	{
-		m_Callbacks.OnError(ENOMEM, fmt::format(FMT_STRING("Cannot create libevent handle for UDP port {}"), a_Port));
 		evutil_closesocket(m_MainSock);
 		m_MainSock = -1;
 		m_Port = 0;
+		Lock.Unlock();
+		m_Callbacks.OnError(ENOMEM, fmt::format(FMT_STRING("Cannot create libevent handle for UDP port {}"), a_Port));
 		return;
 	}
 
@@ -591,13 +601,13 @@ void cUDPEndpointImpl::Open(UInt16 a_Port)
 		{
 			// Don't report as an error, the primary socket is working
 			err = EVUTIL_SOCKET_ERROR();
-			LOGD("Socket creation failed for secondary UDP socket for port %d: %d, %s", m_Port, err, evutil_socket_error_to_string(err));
+			LOGD("Socket creation failed for secondary UDP socket for port %d: %d, %s", m_Port, err, SocketErrorToString(err).c_str());
 		}
 		else if (evutil_make_listen_socket_reuseable(m_SecondarySock) != 0)
 		{
 			err = EVUTIL_SOCKET_ERROR();
 			LOGD("UDP Port %d cannot be made reusable (second socket): %d (%s). Restarting the server might not work.",
-				a_Port, err, evutil_socket_error_to_string(err)
+				a_Port, err, SocketErrorToString(err).c_str()
 			);
 			evutil_closesocket(m_SecondarySock);
 			m_SecondarySock = -1;
@@ -605,7 +615,7 @@ void cUDPEndpointImpl::Open(UInt16 a_Port)
 		else if (evutil_make_socket_nonblocking(m_SecondarySock) != 0)
 		{
 			err = EVUTIL_SOCKET_ERROR();
-			LOGD("evutil_make_socket_nonblocking() failed for secondary UDP socket: %d, %s", err, evutil_socket_error_to_string(err));
+			LOGD("evutil_make_socket_nonblocking() failed for secondary UDP socket: %d, %s", err, SocketErrorToString(err).c_str());
 			evutil_closesocket(m_SecondarySock);
 			m_SecondarySock = -1;
 		}
@@ -618,7 +628,7 @@ void cUDPEndpointImpl::Open(UInt16 a_Port)
 			if (bind(m_SecondarySock, reinterpret_cast<const sockaddr *>(&name), sizeof(name)) != 0)
 			{
 				err = EVUTIL_SOCKET_ERROR();
-				LOGD("Cannot bind secondary socket to UDP port %d: %d (%s)", m_Port, err, evutil_socket_error_to_string(err));
+				LOGD("Cannot bind secondary socket to UDP port %d: %d (%s)", m_Port, err, SocketErrorToString(err).c_str());
 				evutil_closesocket(m_SecondarySock);
 				m_SecondarySock = -1;
 			}

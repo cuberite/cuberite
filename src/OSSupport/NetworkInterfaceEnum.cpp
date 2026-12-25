@@ -26,25 +26,42 @@
 /** Converts the SOCKET_ADDRESS structure received from the OS into an IP address string. */
 static AString PrintAddress(SOCKET_ADDRESS & a_Addr)
 {
-	char IP[128];
+	if ((a_Addr.lpSockaddr == nullptr) || (a_Addr.iSockaddrLength < static_cast<INT>(sizeof(a_Addr.lpSockaddr->sa_family))))
+	{
+		return {};
+	}
+	char IP[128] = {};
 	switch (a_Addr.lpSockaddr->sa_family)
 	{
 		case AF_INET:
 		{
+			if (a_Addr.iSockaddrLength < static_cast<INT>(sizeof(sockaddr_in)))
+			{
+				return {};
+			}
 			auto sin = reinterpret_cast<const sockaddr_in *>(a_Addr.lpSockaddr);
-			evutil_inet_ntop(a_Addr.lpSockaddr->sa_family, &(sin->sin_addr), IP, sizeof(IP));
+			if (evutil_inet_ntop(a_Addr.lpSockaddr->sa_family, &(sin->sin_addr), IP, sizeof(IP)) == nullptr)
+			{
+				return {};
+			}
 			break;
 		}
 		case AF_INET6:
 		{
+			if (a_Addr.iSockaddrLength < static_cast<INT>(sizeof(sockaddr_in6)))
+			{
+				return {};
+			}
 			auto sin = reinterpret_cast<const sockaddr_in6 *>(a_Addr.lpSockaddr);
-			evutil_inet_ntop(a_Addr.lpSockaddr->sa_family, &(sin->sin6_addr), IP, sizeof(IP));
+			if (evutil_inet_ntop(a_Addr.lpSockaddr->sa_family, &(sin->sin6_addr), IP, sizeof(IP)) == nullptr)
+			{
+				return {};
+			}
 			break;
 		}
 		default:
 		{
-			IP[0] = 0;
-			break;
+			return {};
 		}
 	}
 	return IP;
@@ -58,20 +75,26 @@ static AString PrintAddress(ifaddrs * InterfaceAddress)
 	{
 		case AF_INET:
 		{  // IPv4
-			char AddressBuffer[INET_ADDRSTRLEN];
+			char AddressBuffer[INET_ADDRSTRLEN] = {};
 			sockaddr_in InternetSocket;
 
 			std::memcpy(&InternetSocket, InterfaceAddress->ifa_addr, sizeof(InternetSocket));
-			inet_ntop(AF_INET, &InternetSocket.sin_addr, AddressBuffer, INET_ADDRSTRLEN);
+			if (inet_ntop(AF_INET, &InternetSocket.sin_addr, AddressBuffer, INET_ADDRSTRLEN) == nullptr)
+			{
+				return {};
+			}
 			return AddressBuffer;
 		}
 		case AF_INET6:
 		{  // IPv6
-			char AddressBuffer[INET6_ADDRSTRLEN];
+			char AddressBuffer[INET6_ADDRSTRLEN] = {};
 			sockaddr_in6 InternetSocket;
 
 			std::memcpy(&InternetSocket, InterfaceAddress->ifa_addr, sizeof(InternetSocket));
-			inet_ntop(AF_INET6, &InternetSocket.sin6_addr, AddressBuffer, INET6_ADDRSTRLEN);
+			if (inet_ntop(AF_INET6, &InternetSocket.sin6_addr, AddressBuffer, INET6_ADDRSTRLEN) == nullptr)
+			{
+				return {};
+			}
 			return AddressBuffer;
 		}
 		default:
@@ -132,7 +155,10 @@ AStringVector cNetwork::EnumLocalIPAddresses(void)
 	#elif !defined(ANDROID)  // _WIN32
 
 		struct ifaddrs * ifAddrStruct = nullptr;
-		getifaddrs(&ifAddrStruct);
+		if (getifaddrs(&ifAddrStruct) != 0)
+		{
+			return res;
+		}
 
 		for (auto ifa = ifAddrStruct; ifa != nullptr; ifa = ifa->ifa_next)
 		{
