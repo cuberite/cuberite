@@ -60,8 +60,8 @@ class SerializerCollector final :
 public:
 
 	// The data collected from the chunk:
-	UInt8 Biomes[cChunkDef::Width * cChunkDef::Width];
-	int Heights[cChunkDef::Width * cChunkDef::Width];
+	UInt8 Biomes[cChunkDef::Width * cChunkDef::Width] {};
+	int Heights[cChunkDef::Width * cChunkDef::Width] {};
 
 	/** True if a tag has been opened in the callbacks and not yet closed. */
 	bool mIsTagOpen;
@@ -132,7 +132,7 @@ public:
 			{
 				// TODO: MCS-specific biome, need to map to some basic MC biome:
 				ASSERT(!"Unimplemented MCS-specific biome");
-				return;
+				Biomes[i] = 0;
 			}
 		}  // for i - mBiomeMap[]
 	}
@@ -1001,7 +1001,7 @@ public:
 				case mtZombieHorse:
 				{
 					// All the entities not added
-					LOGD("Saving unimplemented entity type: %d", NamespaceSerializer::From(a_Monster->GetMobType()));
+					FLOGD("Saving unimplemented entity type: {}", NamespaceSerializer::From(a_Monster->GetMobType()));
 					break;
 				}
 				case mtInvalidType:

@@ -5,6 +5,7 @@
 
 #include "Globals.h"
 
+#include <stdexcept>
 #include "FastNBT.h"
 #include "SchematicFileSerializer.h"
 #include "../OSSupport/GZipFile.h"
@@ -115,7 +116,10 @@ void cSchematicFileSerializer::LoadFromSchematicNBT(cBlockArea & a_BlockArea, co
 	bool AreMetasPresent = (TBlockMetas > 0) && (a_NBT.GetType(TBlockMetas) == TAG_ByteArray);
 
 	a_BlockArea.Clear();
-	a_BlockArea.SetSize(SizeX, SizeY, SizeZ, AreMetasPresent ? (cBlockArea::baTypes | cBlockArea::baMetas) : cBlockArea::baTypes);
+	if (!a_BlockArea.SetSize(SizeX, SizeY, SizeZ, AreMetasPresent ? (cBlockArea::baTypes | cBlockArea::baMetas) : cBlockArea::baTypes))
+	{
+		throw std::runtime_error(fmt::format("Failed to allocate BlockArea for schematic dimensions: {}, {}, {}", SizeX, SizeY, SizeZ));
+	}
 
 	int TOffsetX = a_NBT.FindChildByName(a_NBT.GetRoot(), "WEOffsetX");
 	int TOffsetY = a_NBT.FindChildByName(a_NBT.GetRoot(), "WEOffsetY");
@@ -136,8 +140,9 @@ void cSchematicFileSerializer::LoadFromSchematicNBT(cBlockArea & a_BlockArea, co
 		a_BlockArea.SetWEOffset(a_NBT.GetInt(TOffsetX), a_NBT.GetInt(TOffsetY), a_NBT.GetInt(TOffsetZ));
 	}
 
-	// Copy the block types and metas:
-	size_t NumTypeBytes = a_BlockArea.GetBlockCount();
+	// Copy the block types and metas, zero-filling any truncated tail:
+	const size_t TotalBlockCount = a_BlockArea.GetBlockCount();
+	size_t NumTypeBytes = TotalBlockCount;
 	if (a_NBT.GetDataLength(TBlockTypes) < NumTypeBytes)
 	{
 		LOG("BlockTypes truncated in the schematic file (exp %u, got %u bytes). Loading partial.",
@@ -145,11 +150,18 @@ void cSchematicFileSerializer::LoadFromSchematicNBT(cBlockArea & a_BlockArea, co
 		);
 		NumTypeBytes = a_NBT.GetDataLength(TBlockTypes);
 	}
-	memcpy(a_BlockArea.GetBlockTypes(), a_NBT.GetData(TBlockTypes), NumTypeBytes);
+	if (NumTypeBytes > 0)
+	{
+		memcpy(a_BlockArea.GetBlockTypes(), a_NBT.GetData(TBlockTypes), NumTypeBytes);
+	}
+	if (NumTypeBytes < TotalBlockCount)
+	{
+		memset(a_BlockArea.GetBlockTypes() + NumTypeBytes, 0, TotalBlockCount - NumTypeBytes);
+	}
 
 	if (AreMetasPresent)
 	{
-		size_t NumMetaBytes = a_BlockArea.GetBlockCount();
+		size_t NumMetaBytes = TotalBlockCount;
 		if (a_NBT.GetDataLength(TBlockMetas) < NumMetaBytes)
 		{
 			LOG("BlockMetas truncated in the schematic file (exp %u, got %u bytes). Loading partial.",
@@ -157,7 +169,14 @@ void cSchematicFileSerializer::LoadFromSchematicNBT(cBlockArea & a_BlockArea, co
 			);
 			NumMetaBytes = a_NBT.GetDataLength(TBlockMetas);
 		}
-		memcpy(a_BlockArea.GetBlockMetas(), a_NBT.GetData(TBlockMetas), NumMetaBytes);
+		if (NumMetaBytes > 0)
+		{
+			memcpy(a_BlockArea.GetBlockMetas(), a_NBT.GetData(TBlockMetas), NumMetaBytes);
+		}
+		if (NumMetaBytes < TotalBlockCount)
+		{
+			memset(a_BlockArea.GetBlockMetas() + NumMetaBytes, 0, TotalBlockCount - NumMetaBytes);
+		}
 	}
 }
 
@@ -167,6 +186,19 @@ void cSchematicFileSerializer::LoadFromSchematicNBT(cBlockArea & a_BlockArea, co
 
 ContiguousByteBuffer cSchematicFileSerializer::SaveToSchematicNBT(const cBlockArea & a_BlockArea)
 {
+	const auto MaxDim = static_cast<int>(std::numeric_limits<Int16>::max());
+	if (
+		(a_BlockArea.m_Size.x <= 0) || (a_BlockArea.m_Size.x > MaxDim) ||
+		(a_BlockArea.m_Size.y <= 0) || (a_BlockArea.m_Size.y > MaxDim) ||
+		(a_BlockArea.m_Size.z <= 0) || (a_BlockArea.m_Size.z > MaxDim)
+	)
+	{
+		throw std::runtime_error(fmt::format(
+			"BlockArea dimensions out of schematic range: {}, {}, {}",
+			a_BlockArea.m_Size.x, a_BlockArea.m_Size.y, a_BlockArea.m_Size.z
+		));
+	}
+
 	cFastNBTWriter Writer("Schematic");
 	Writer.AddShort("Width",  static_cast<Int16>(a_BlockArea.m_Size.x));
 	Writer.AddShort("Height", static_cast<Int16>(a_BlockArea.m_Size.y));
