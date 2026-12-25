@@ -68,6 +68,8 @@ bool g_ActiveProtocolInGame = false;
 bool g_ForbidCreativeInventory = false;
 bool g_ForgeHookCalled = false;
 bool g_FinishAuthCalled = false;
+bool g_TraceEnabled = false;
+FuzzProtocolEnv::ProtocolTrace g_Trace;
 std::unique_ptr<cPlayer> g_FuzzPlayer;
 }
 
@@ -224,6 +226,25 @@ bool WasFinishAuthCalled()
 	return g_FinishAuthCalled;
 }
 
+void EnableTrace(bool a_Enable)
+{
+	g_TraceEnabled = a_Enable;
+	if (!a_Enable)
+	{
+		g_Trace = ProtocolTrace{};
+	}
+}
+
+void ResetTrace()
+{
+	g_Trace = ProtocolTrace{};
+}
+
+const ProtocolTrace & GetTrace()
+{
+	return g_Trace;
+}
+
 }  // namespace FuzzProtocolEnv
 
 
@@ -328,6 +349,10 @@ void cClientHandle::Kick(const AString &)
 {
 	m_HasSentDC = true;
 	m_State = csDestroyed;
+	if (g_TraceEnabled)
+	{
+		g_Trace.KickCount++;
+	}
 }
 void cClientHandle::ProxyInit(const AString & a_IPString, const cUUID & a_UUID)
 {
@@ -343,7 +368,13 @@ void cClientHandle::ProxyInit(const AString & a_IPString, const cUUID & a_UUID, 
 AString cClientHandle::GetUsername(void) const { return m_Username; }
 void cClientHandle::SetUsername(AString && a_Username) { m_Username = std::move(a_Username); }
 void cClientHandle::SetViewDistance(int a_ViewDistance) { m_RequestedViewDistance = a_ViewDistance; }
-void cClientHandle::SendData(ContiguousByteBufferView) {}
+void cClientHandle::SendData(ContiguousByteBufferView a_Data)
+{
+	if (g_TraceEnabled && (g_Trace.OutboundBytes.size() < (512 * 1024)))
+	{
+		g_Trace.OutboundBytes.append(a_Data.data(), a_Data.size());
+	}
+}
 void cClientHandle::SendPluginMessage(const AString & a_Channel, std::string_view a_Message)
 {
 	if ((g_ActiveProtocol != nullptr) && g_ActiveProtocolInGame)
@@ -362,12 +393,32 @@ void cClientHandle::SendPluginMessage(const AString & a_Channel, ContiguousByteB
 	}
 }
 void cClientHandle::PacketBufferFull(void) {}
-void cClientHandle::PacketUnknown(UInt32) {}
-void cClientHandle::PacketError(UInt32) {}
+void cClientHandle::PacketUnknown(UInt32)
+{
+	if (g_TraceEnabled)
+	{
+		g_Trace.PacketUnknownCount++;
+	}
+}
+void cClientHandle::PacketError(UInt32)
+{
+	if (g_TraceEnabled)
+	{
+		g_Trace.PacketErrorCount++;
+	}
+}
 void cClientHandle::HandleAnimation(bool) {}
 void cClientHandle::HandleAnvilItemName(const AString &) { if (m_Player == nullptr) { __builtin_trap(); } }
 void cClientHandle::HandleBeaconSelection(unsigned, unsigned) { if (m_Player == nullptr) { __builtin_trap(); } }
-void cClientHandle::HandleChat(const AString &) { if (m_Player == nullptr) { __builtin_trap(); } }
+void cClientHandle::HandleChat(const AString & a_Message)
+{
+	if (m_Player == nullptr) { __builtin_trap(); }
+	if (g_TraceEnabled)
+	{
+		g_Trace.SawChat = true;
+		g_Trace.LastChat = a_Message;
+	}
+}
 void cClientHandle::HandleCommandBlockBlockChange(Vector3i, const AString &) {}
 void cClientHandle::HandleCommandBlockEntityChange(UInt32, const AString &) {}
 void cClientHandle::HandleCreativeInventory(Int16 a_SlotNum, const cItem & a_HeldItem, eClickAction)
@@ -383,7 +434,14 @@ void cClientHandle::HandleCrouch(bool) { if (m_Player == nullptr) { __builtin_tr
 void cClientHandle::HandleEnchantItem(UInt8, UInt8) { if (m_Player == nullptr) { __builtin_trap(); } }
 bool cClientHandle::HandleHandshake(const AString &) { return true; }
 void cClientHandle::HandleLeaveBed() { if (m_Player == nullptr) { __builtin_trap(); } }
-void cClientHandle::HandleKeepAlive(UInt32) {}
+void cClientHandle::HandleKeepAlive(UInt32 a_KeepAliveID)
+{
+	if (g_TraceEnabled)
+	{
+		g_Trace.SawKeepAlive = true;
+		g_Trace.LastKeepAliveID = a_KeepAliveID;
+	}
+}
 void cClientHandle::HandleLeftClick(Vector3i, eBlockFace, UInt8) { if (m_Player == nullptr) { __builtin_trap(); } }
 void cClientHandle::HandleNPCTrade(int) { if (m_Player == nullptr) { __builtin_trap(); } }
 void cClientHandle::HandleOpenHorseInventory() { if (m_Player == nullptr) { __builtin_trap(); } }
@@ -400,6 +458,12 @@ void cClientHandle::HandlePlayerLook(float a_Yaw, float a_Pitch, bool)
 	volatile int P = FloorC(a_Pitch);
 	(void)Y;
 	(void)P;
+	if (g_TraceEnabled)
+	{
+		g_Trace.SawLook = true;
+		g_Trace.LastYaw = a_Yaw;
+		g_Trace.LastPitch = a_Pitch;
+	}
 }
 void cClientHandle::HandlePlayerMove(Vector3d a_Pos, bool)
 {
@@ -411,6 +475,11 @@ void cClientHandle::HandlePlayerMove(Vector3d a_Pos, bool)
 	(void)X;
 	(void)Y;
 	(void)Z;
+	if (g_TraceEnabled)
+	{
+		g_Trace.SawMove = true;
+		g_Trace.LastMovePos = a_Pos;
+	}
 }
 void cClientHandle::HandlePlayerMoveLook(Vector3d a_Pos, float a_Yaw, float a_Pitch, bool)
 {
@@ -432,6 +501,14 @@ void cClientHandle::HandlePlayerMoveLook(Vector3d a_Pos, float a_Yaw, float a_Pi
 	(void)Z;
 	(void)Yaw;
 	(void)Pitch;
+	if (g_TraceEnabled)
+	{
+		g_Trace.SawMove = true;
+		g_Trace.LastMovePos = a_Pos;
+		g_Trace.SawLook = true;
+		g_Trace.LastYaw = a_Yaw;
+		g_Trace.LastPitch = a_Pitch;
+	}
 }
 void cClientHandle::HandlePluginMessage(const AString & a_Channel, ContiguousByteBufferView a_Message)
 {
@@ -468,7 +545,15 @@ void cClientHandle::HandlePluginMessage(const AString & a_Channel, ContiguousByt
 void cClientHandle::HandleResourcePack(UInt8) {}
 void cClientHandle::HandleRespawn(void) { if (m_Player == nullptr) { __builtin_trap(); } }
 void cClientHandle::HandleRightClick(Vector3i, eBlockFace, Vector3i, bool) { if (m_Player == nullptr) { __builtin_trap(); } }
-void cClientHandle::HandleSlotSelected(Int16) { if (m_Player == nullptr) { __builtin_trap(); } }
+void cClientHandle::HandleSlotSelected(Int16 a_SlotNum)
+{
+	if (m_Player == nullptr) { __builtin_trap(); }
+	if (g_TraceEnabled)
+	{
+		g_Trace.SawSlotSelect = true;
+		g_Trace.LastSlotSelected = a_SlotNum;
+	}
+}
 void cClientHandle::HandleSpectate(const cUUID &) { if (m_Player == nullptr) { __builtin_trap(); } }
 void cClientHandle::HandleSprint(bool) { if (m_Player == nullptr) { __builtin_trap(); } }
 void cClientHandle::HandleStartElytraFlight() { if (m_Player == nullptr) { __builtin_trap(); } }
@@ -893,5 +978,11 @@ eMonsterType cMonster::StringToMobType(const AString &) { return mtInvalidType; 
 __attribute__((weak)) int cWindow::GetNumSlots(void) const { return 0; }
 __attribute__((weak)) void cWindow::GetSlots(cPlayer &, cItems &) const {}
 __attribute__((weak)) const AString cWindow::GetWindowTypeName(void) const { return "minecraft:chest"; }
-void cClientHandle::SendChunkData(int, int, ContiguousByteBufferView) {}
+void cClientHandle::SendChunkData(int, int, ContiguousByteBufferView a_Data)
+{
+	if (g_TraceEnabled)
+	{
+		g_Trace.OutboundBytes.assign(a_Data.data(), a_Data.size());
+	}
+}
 
