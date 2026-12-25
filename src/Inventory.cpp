@@ -22,6 +22,7 @@ cInventory::cInventory(cPlayer & a_Owner) :
 	m_InventorySlots(9, 3),  // 9 x 3 slots
 	m_HotbarSlots   (9, 1),  // 9 x 1 slots
 	m_ShieldSlots   (1, 1),  // 1 x 1 slots
+	m_EquippedSlotNum(0),
 	m_Owner(a_Owner)
 {
 	// Ask each ItemGrid to report changes to us:
@@ -231,12 +232,13 @@ cItem * cInventory::FindItem(const cItem & a_RecipeItem)
 
 bool cInventory::RemoveOneEquippedItem(void)
 {
-	if (m_HotbarSlots.GetSlot(m_EquippedSlotNum).IsEmpty())
+	const int EquippedSlot = m_EquippedSlotNum.load(std::memory_order_relaxed);
+	if (m_HotbarSlots.GetSlot(EquippedSlot).IsEmpty())
 	{
 		return false;
 	}
 
-	m_HotbarSlots.ChangeSlotCount(m_EquippedSlotNum, -1);
+	m_HotbarSlots.ChangeSlotCount(EquippedSlot, -1);
 	return true;
 }
 
@@ -462,7 +464,7 @@ const cItem & cInventory::GetShieldSlot() const
 
 const cItem & cInventory::GetEquippedItem(void) const
 {
-	return GetHotbarSlot(m_EquippedSlotNum);
+	return GetHotbarSlot(m_EquippedSlotNum.load(std::memory_order_relaxed));
 }
 
 
@@ -474,11 +476,11 @@ void cInventory::SetEquippedSlotNum(int a_SlotNum)
 	if ((a_SlotNum < 0) || (a_SlotNum >= invHotbarCount))
 	{
 		LOGWARNING("%s: requesting invalid slot index: %d out of %d. Setting 0 instead.", __FUNCTION__, a_SlotNum, invHotbarCount - 1);
-		m_EquippedSlotNum = 0;
+		m_EquippedSlotNum.store(0, std::memory_order_relaxed);
 	}
 	else
 	{
-		m_EquippedSlotNum = a_SlotNum;
+		m_EquippedSlotNum.store(a_SlotNum, std::memory_order_relaxed);
 	}
 }
 
@@ -488,7 +490,7 @@ void cInventory::SetEquippedSlotNum(int a_SlotNum)
 
 bool cInventory::DamageEquippedItem(short a_Amount)
 {
-	return DamageItem(invHotbarOffset + m_EquippedSlotNum, a_Amount);
+	return DamageItem(invHotbarOffset + m_EquippedSlotNum.load(std::memory_order_relaxed), a_Amount);
 }
 
 

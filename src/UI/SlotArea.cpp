@@ -399,11 +399,12 @@ bool cSlotArea::CollectItemsToHand(cItem & a_Dragging, cPlayer & a_Player, bool 
 		{
 			continue;
 		}
-		char ToMove = a_Dragging.GetMaxStackSize() - a_Dragging.m_ItemCount;
-		if (ToMove > SlotItem.m_ItemCount)
+		const int Space = static_cast<int>(a_Dragging.GetMaxStackSize()) - static_cast<int>(a_Dragging.m_ItemCount);
+		if (Space <= 0)
 		{
-			ToMove = SlotItem.m_ItemCount;
+			return true;
 		}
+		const char ToMove = static_cast<char>(std::min(Space, static_cast<int>(SlotItem.m_ItemCount)));
 		a_Dragging.m_ItemCount += ToMove;
 		cItem NewSlot(SlotItem);
 		NewSlot.m_ItemCount -= ToMove;
@@ -471,6 +472,10 @@ cSlotAreaDoubleChest::cSlotAreaDoubleChest(cChestEntity * a_TopChest, cChestEnti
 const cItem * cSlotAreaDoubleChest::GetSlot(int a_SlotNum, cPlayer & a_Player) const
 {
 	// a_SlotNum ranges from 0 to 53, use that to index the correct chest's inventory:
+	if ((a_SlotNum < 0) || (a_SlotNum >= 54))
+	{
+		return nullptr;
+	}
 	if (a_SlotNum < 27)
 	{
 		return &(m_TopChest->GetSlot(a_SlotNum));
@@ -487,6 +492,10 @@ const cItem * cSlotAreaDoubleChest::GetSlot(int a_SlotNum, cPlayer & a_Player) c
 
 void cSlotAreaDoubleChest::SetSlot(int a_SlotNum, cPlayer & a_Player, const cItem & a_Item)
 {
+	if ((a_SlotNum < 0) || (a_SlotNum >= 54))
+	{
+		return;
+	}
 	if (a_SlotNum < 27)
 	{
 		m_TopChest->SetSlot(a_SlotNum, a_Item);
@@ -788,6 +797,20 @@ void cSlotAreaCrafting::LoadRecipe(cPlayer & a_Player, UInt32 a_RecipeId)
 		return;
 	}
 	auto Recipe = cRoot::Get()->GetCraftingRecipes()->GetRecipeById(a_RecipeId);
+	if ((Recipe == nullptr) || (Recipe->m_Ingredients.size() > static_cast<size_t>(m_GridSize * m_GridSize)))
+	{
+		return;
+	}
+	for (const auto & Ingredient : Recipe->m_Ingredients)
+	{
+		if (
+			(Ingredient.x < -1) || (Ingredient.x >= m_GridSize) ||
+			(Ingredient.y < -1) || (Ingredient.y >= m_GridSize)
+		)
+		{
+			return;
+		}
+	}
 
 	int NumItems = 0;
 	ClearCraftingGrid(a_Player);
@@ -803,7 +826,7 @@ void cSlotAreaCrafting::LoadRecipe(cPlayer & a_Player, UInt32 a_RecipeId)
 		cItem Item = FoundItem->CopyOne();
 		++NumItems;
 		int pos = 1 + itrS->x + m_GridSize * itrS->y;
-		// Assuming there are ether shaped or unshaped recipes, no mixed ones
+		// Assuming there are either shaped or unshaped recipes, no mixed ones
 		if ((itrS->x == -1) && (itrS->y == -1))
 		{
 			pos = NumItems;
@@ -815,11 +838,16 @@ void cSlotAreaCrafting::LoadRecipe(cPlayer & a_Player, UInt32 a_RecipeId)
 			{
 				pos = 1 + i + m_GridSize * itrS->y;
 				auto itemCheck = GetSlot(pos, a_Player);
-				if (itemCheck->IsEmpty())
+				if ((itemCheck == nullptr) || itemCheck->IsEmpty())
 				{
 					break;
 				}
 			}
+		}
+		if ((pos < 1) || (pos >= m_NumSlots))
+		{
+			ClearCraftingGrid(a_Player);
+			break;
 		}
 		SetSlot(pos, a_Player, Item);
 		a_Player.GetInventory().RemoveItem(Item);
@@ -896,10 +924,18 @@ void cSlotAreaAnvil::Clicked(cPlayer & a_Player, int a_SlotNum, eClickAction a_C
 		case caDropKey:
 		case caCtrlDropKey:
 		{
-			if (CanTakeResultItem(a_Player))
+			if (a_SlotNum == 2)
 			{
-				DropClicked(a_Player, a_SlotNum, true);
-				OnTakeResult(a_Player);
+				if (CanTakeResultItem(a_Player))
+				{
+					DropClicked(a_Player, a_SlotNum, true);
+					OnTakeResult(a_Player);
+				}
+			}
+			else
+			{
+				DropClicked(a_Player, a_SlotNum, (a_ClickAction == caCtrlDropKey));
+				UpdateResult(a_Player);
 			}
 			return;
 		}
@@ -944,7 +980,11 @@ void cSlotAreaAnvil::Clicked(cPlayer & a_Player, int a_SlotNum, eClickAction a_C
 	SetSlot(a_SlotNum, a_Player, Slot);
 
 	DraggingItem = NewItem;
-	OnTakeResult(a_Player);
+	if (OnTakeResult(a_Player))
+	{
+		// Anvil broke and closed (destroying m_ParentWindow and this):
+		return;
+	}
 
 	if (bAsync)
 	{
@@ -974,12 +1014,17 @@ void cSlotAreaAnvil::ShiftClicked(cPlayer & a_Player, int a_SlotNum, const cItem
 	}
 
 	m_ParentWindow.DistributeStack(Slot, a_SlotNum, a_Player, this, true);
-	if (Slot.IsEmpty())
+	const bool TookAll = Slot.IsEmpty();
+	if (TookAll)
 	{
 		Slot.Empty();
-		OnTakeResult(a_Player);
 	}
 	SetSlot(a_SlotNum, a_Player, Slot);
+	if (TookAll && OnTakeResult(a_Player))
+	{
+		// Anvil broke and closed (destroying m_ParentWindow and this):
+		return;
+	}
 
 	// Some clients try to guess our actions and not always right (armor slots in 1.2.5), so we fix them:
 	m_ParentWindow.BroadcastWholeWindow();
@@ -1029,7 +1074,7 @@ void cSlotAreaAnvil::DistributeStack(cItem & a_ItemStack, cPlayer & a_Player, bo
 
 
 
-void cSlotAreaAnvil::OnTakeResult(cPlayer & a_Player)
+bool cSlotAreaAnvil::OnTakeResult(cPlayer & a_Player)
 {
 	if (!a_Player.IsGameModeCreative())
 	{
@@ -1082,6 +1127,7 @@ void cSlotAreaAnvil::OnTakeResult(cPlayer & a_Player)
 			a_Player.GetWorld()->SetBlock(BlockPos, E_BLOCK_AIR, 0);
 			a_Player.GetWorld()->BroadcastSoundParticleEffect(EffectID::SFX_RANDOM_ANVIL_BREAK, BlockPos, 0);
 			a_Player.CloseWindow(false);
+			return true;
 		}
 		else
 		{
@@ -1093,6 +1139,7 @@ void cSlotAreaAnvil::OnTakeResult(cPlayer & a_Player)
 	{
 		a_Player.GetWorld()->BroadcastSoundParticleEffect(EffectID::SFX_RANDOM_ANVIL_USE, BlockPos, 0);
 	}
+	return false;
 }
 
 
@@ -1170,7 +1217,7 @@ void cSlotAreaAnvil::UpdateResult(cPlayer & a_Player)
 			// Repair until out of materials, or fully repaired:
 			while ((DamageDiff > 0) && (NumItemsConsumed < Sacrifice.m_ItemCount))
 			{
-				Output.m_ItemDamage -= static_cast<char>(DamageDiff);
+				Output.m_ItemDamage = static_cast<short>(std::max(0, static_cast<int>(Output.m_ItemDamage) - DamageDiff));
 				NeedExp += std::max(1, DamageDiff / 100) + static_cast<int>(Target.m_Enchantments.Count());
 				DamageDiff = std::min(static_cast<int>(Output.m_ItemDamage), static_cast<int>(Target.GetMaxDamage()) / 4);
 
@@ -1194,17 +1241,18 @@ void cSlotAreaAnvil::UpdateResult(cPlayer & a_Player)
 			}
 
 			// Can we repair with sacrifice tool / armour?
-			if (Target.IsDamageable() && !IsEnchantBook && (Target.m_ItemDamage!=0))
+			if (Target.IsDamageable() && !IsEnchantBook && (Target.m_ItemDamage > 0))
 			{
 				// Durability = MaxDamage - m_ItemDamage = how far from broken
-				const short TargetDurability = Target.GetMaxDamage() - Target.m_ItemDamage;
-				const short SacrificeDurability = Sacrifice.GetMaxDamage() - Sacrifice.m_ItemDamage;
+				const int MaxDamage = static_cast<int>(Target.GetMaxDamage());
+				const int TargetDurability = std::clamp(MaxDamage - static_cast<int>(Target.m_ItemDamage), 0, MaxDamage);
+				const int SacrificeDurability = std::clamp(static_cast<int>(Sacrifice.GetMaxDamage()) - static_cast<int>(Sacrifice.m_ItemDamage), 0, static_cast<int>(Sacrifice.GetMaxDamage()));
 
 				// How much durability to repair by.
-				const short RepairDurability = SacrificeDurability + Target.GetMaxDamage() * 12 / 100;
+				const int RepairDurability = SacrificeDurability + MaxDamage * 12 / 100;
 
 				// Don't give item a negative damage:
-				short NewItemDamage = std::max<short>(Target.GetMaxDamage() - (TargetDurability + RepairDurability), 0);
+				const short NewItemDamage = static_cast<short>(std::clamp(MaxDamage - (TargetDurability + RepairDurability), 0, MaxDamage));
 
 				if (NewItemDamage < Target.m_ItemDamage)
 				{
@@ -1693,12 +1741,20 @@ void cSlotAreaEnchanting::SetSlot(int a_SlotNum, cPlayer & a_Player, const cItem
 
 void cSlotAreaEnchanting::UpdateResult(cPlayer & a_Player)
 {
-	cItem Item = *GetSlot(0, a_Player);
-
-	if (!cItem::IsEnchantable(Item.m_ItemType) || !Item.m_Enchantments.IsEmpty())
+	const cItem * SlotPtr = GetSlot(0, a_Player);
+	if ((SlotPtr == nullptr) || !cItem::IsEnchantable(SlotPtr->m_ItemType) || !SlotPtr->m_Enchantments.IsEmpty())
 	{
+		// Clear stale cached options and client properties so switching or removing slot 0 cannot duplicate items:
+		for (size_t i = 0; i < m_EnchantedItemOptions.size(); ++i)
+		{
+			m_EnchantedItemOptions[i].Empty();
+			m_ParentWindow.SetProperty(i, 0);
+			m_ParentWindow.SetProperty(4 + i, -1);
+			m_ParentWindow.SetProperty(7 + i, -1);
+		}
 		return;
 	}
+	cItem Item = *SlotPtr;
 
 	// Pseudocode found at: https://minecraft.wiki/w/Enchanting_mechanics
 	const auto Bookshelves = std::min(GetBookshelvesCount(*a_Player.GetWorld()), 15U);
@@ -1726,15 +1782,21 @@ void cSlotAreaEnchanting::UpdateResult(cPlayer & a_Player)
 		cItem EnchantedItem = Item.CopyOne();
 
 		// Enchant based on the number of levels:
-		EnchantedItem.EnchantByXPLevels(OptionLevels[i], Random);
+		if (!EnchantedItem.EnchantByXPLevels(OptionLevels[i], Random) || EnchantedItem.m_Enchantments.IsEmpty())
+		{
+			m_EnchantedItemOptions[i].Empty();
+			m_ParentWindow.SetProperty(i, 0);
+			m_ParentWindow.SetProperty(4 + i, -1);
+			m_ParentWindow.SetProperty(7 + i, -1);
+			continue;
+		}
 
 		LOGD("Generated enchanted item %d with enchantments: %s", i, EnchantedItem.m_Enchantments.ToString());
 
 		// Send the level requirement for the enchantment option:
 		m_ParentWindow.SetProperty(i, static_cast<short>(OptionLevels[i]));
 
-		// Get the first enchantment ID, which must exist:
-		ASSERT(EnchantedItem.m_Enchantments.begin() != EnchantedItem.m_Enchantments.end());
+		// Get the first enchantment ID:
 		const auto EnchantmentID = static_cast<short>(EnchantedItem.m_Enchantments.begin()->first);
 
 		// Send the enchantment ID of the first enchantment on our item:
@@ -1940,7 +2002,7 @@ void cSlotAreaFurnace::Clicked(cPlayer & a_Player, int a_SlotNum, eClickAction a
 			case caDropKey:
 			case caCtrlDropKey:
 			{
-				DropClicked(a_Player, a_SlotNum, (a_SlotNum == caCtrlDropKey));
+				DropClicked(a_Player, a_SlotNum, (a_ClickAction == caCtrlDropKey));
 				Slot.m_ItemCount = Slot.m_ItemCount - GetSlot(a_SlotNum, a_Player)->m_ItemCount;
 				HandleSmeltItem(Slot, a_Player);
 				return;
@@ -2002,7 +2064,9 @@ void cSlotAreaFurnace::Clicked(cPlayer & a_Player, int a_SlotNum, eClickAction a
 				}
 				default:
 				{
-					ASSERT(!"Unhandled click type!");
+					LOGD("Unhandled click type %d in furnace output slot", static_cast<int>(a_ClickAction));
+					m_ParentWindow.BroadcastWholeWindow();
+					return;
 				}
 			}
 		}
@@ -2676,10 +2740,10 @@ const cItem * cSlotAreaTemporary::GetSlot(int a_SlotNum, cPlayer & a_Player) con
 		return nullptr;
 	}
 
-	if (a_SlotNum >= static_cast<int>(itr->second.size()))
+	if ((a_SlotNum < 0) || (a_SlotNum >= static_cast<int>(itr->second.size())))
 	{
-		LOGERROR("cSlotAreaTemporary: asking for more slots than actually stored!");
-		ASSERT(!"cSlotAreaTemporary: asking for more slots than actually stored!");
+		LOGERROR("cSlotAreaTemporary: slot index %d out of range!", a_SlotNum);
+		ASSERT(!"cSlotAreaTemporary: slot index out of range!");
 		return nullptr;
 	}
 
@@ -2700,9 +2764,9 @@ void cSlotAreaTemporary::SetSlot(int a_SlotNum, cPlayer & a_Player, const cItem 
 		return;
 	}
 
-	if (a_SlotNum >= static_cast<int>(itr->second.size()))
+	if ((a_SlotNum < 0) || (a_SlotNum >= static_cast<int>(itr->second.size())))
 	{
-		LOGERROR("cSlotAreaTemporary: asking for more slots than actually stored!");
+		LOGERROR("cSlotAreaTemporary: slot index %d out of range!", a_SlotNum);
 		return;
 	}
 
