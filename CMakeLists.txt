@@ -14,6 +14,7 @@ project(
 option(BUILD_FUZZERS "Enables libFuzzer fuzzing targets to be built (requires Clang)" OFF)
 set(FUZZ_SANITIZERS "address,undefined" CACHE STRING "Comma-separated sanitizers enabled when BUILD_FUZZERS is ON")
 option(CUBERITE_ENABLE_LOCKDEP "Enables runtime lock-order cycle detection in cCriticalSection" OFF)
+option(CUBERITE_ENABLE_ITEM_LEDGER "Enables runtime survival item conservation ledger and audit assertions" OFF)
 option(BUILD_TOOLS "Sets up additional executables to be built along with the server" OFF)
 option(BUILD_UNSTABLE_TOOLS "Sets up yet more executables to be built, these can be broken and generally are obsolete" OFF)
 option(NO_NATIVE_OPTIMIZATION "Disables CPU-specific optimisations for the current machine, allows use on other CPUs of the same platform" OFF)
@@ -48,6 +49,10 @@ endif()
 
 if(CUBERITE_ENABLE_LOCKDEP)
 	add_compile_definitions(CUBERITE_ENABLE_LOCKDEP=1)
+endif()
+
+if(CUBERITE_ENABLE_ITEM_LEDGER)
+	add_compile_definitions(CUBERITE_ENABLE_ITEM_LEDGER=1)
 endif()
 
 if(BUILD_FUZZERS)

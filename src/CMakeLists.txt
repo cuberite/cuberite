@@ -35,6 +35,8 @@ target_sources(
 	Inventory.cpp
 	Item.cpp
 	ItemGrid.cpp
+	ItemLedger.cpp
+	ItemLedgerWorldAudit.cpp
 	JsonUtils.cpp
 	LightingThread.cpp
 	LineBlockTracer.cpp
@@ -109,6 +111,10 @@ target_sources(
 	Inventory.h
 	Item.h
 	ItemGrid.h
+	ItemLedger.h
+	ItemSlotAdapters.h
+	ItemTransferKernels.h
+	OwnedItem.h
 	LazyArray.h
 	JsonUtils.h
 	LightingThread.h

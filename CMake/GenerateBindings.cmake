@@ -72,6 +72,7 @@ function(enable_bindings_generation)
 		IniFile.h
 		Inventory.h
 		Item.h
+		OwnedItem.h
 		ItemGrid.h
 		Map.h
 		MapManager.h
