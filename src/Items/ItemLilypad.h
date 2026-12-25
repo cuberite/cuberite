@@ -51,6 +51,10 @@ public:
 		{
 			// The position the client wants the lilypad placed.
 			const auto PlacePos = AddFaceDirection(a_ClickedBlockPos, a_ClickedBlockFace);
+			if (!cChunkDef::IsValidHeight(PlacePos))
+			{
+				return false;
+			}
 
 			// Lilypad should not replace non air and non water blocks:
 			if (
@@ -121,6 +125,10 @@ public:
 		if (cLineBlockTracer::Trace(*a_Player->GetWorld(), Callbacks, EyePosition, End))
 		{
 			// The line traced to completion; no suitable water was found:
+			return false;
+		}
+		if (!cChunkDef::IsValidHeight(Callbacks.Position))
+		{
 			return false;
 		}
 

@@ -34,6 +34,10 @@ void cExpOrb::SpawnOn(cClientHandle & a_Client)
 void cExpOrb::Tick(std::chrono::milliseconds a_Dt, cChunk & a_Chunk)
 {
 	DetectCacti();
+	if (!IsTicking())
+	{
+		return;
+	}
 	m_TicksAlive++;
 
 	// Find closest player within 6.5 meter (slightly increase detect range to have same effect in client)
@@ -72,6 +76,11 @@ void cExpOrb::Tick(std::chrono::milliseconds a_Dt, cChunk & a_Chunk)
 
 		return true;
 	}, false, true);  // Don't check line of sight, ignore spectator mode player
+
+	if (!IsTicking())
+	{
+		return;
+	}
 
 	if (!FoundPlayer)
 	{

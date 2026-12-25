@@ -143,6 +143,7 @@ void cMonster::OnRemoveFromWorld(cWorld & a_World)
 	if (m_LovePartner != nullptr)
 	{
 		m_LovePartner->ResetLoveMode();
+		ResetLoveMode();
 	}
 
 	if (IsLeashed())
@@ -892,12 +893,14 @@ void cMonster::InStateIdle(std::chrono::milliseconds a_Dt, cChunk & a_Chunk)
 
 			BLOCKTYPE BlockType;
 			NIBBLETYPE BlockMeta;
-			int RelX = static_cast<int>(Destination.x) - Chunk->GetPosX() * cChunkDef::Width;
-			int RelZ = static_cast<int>(Destination.z) - Chunk->GetPosZ() * cChunkDef::Width;
-			int YBelowUs = static_cast<int>(Destination.y) - 1;
-			if (YBelowUs >= 0)
+			const Vector3i RelBelow(
+				static_cast<int>(Destination.x) - Chunk->GetPosX() * cChunkDef::Width,
+				static_cast<int>(Destination.y) - 1,
+				static_cast<int>(Destination.z) - Chunk->GetPosZ() * cChunkDef::Width
+			);
+			if (cChunkDef::IsValidHeight(RelBelow))
 			{
-				Chunk->GetBlockTypeMeta(RelX, YBelowUs, RelZ, BlockType, BlockMeta);
+				Chunk->GetBlockTypeMeta(RelBelow, BlockType, BlockMeta);
 				if (BlockType != E_BLOCK_STATIONARY_WATER)  // Idle mobs shouldn't enter water on purpose
 				{
 					MoveToPosition(Destination);
@@ -1184,9 +1187,9 @@ cMonster::eFamily cMonster::FamilyFromType(eMonsterType a_Type)
 		case mtZombieHorse:     return mfPassive;
 		case mtZombiePigman:    return mfHostile;
 		case mtZombieVillager:  return mfHostile;
-		case mtInvalidType:     break;
+		case mtInvalidType:     return mfNoSpawn;
 	}
-	UNREACHABLE("Unhandled mob type");
+	return mfNoSpawn;
 }
 
 
@@ -1203,7 +1206,7 @@ cTickTime cMonster::GetSpawnDelay(cMonster::eFamily a_MobFamily)
 		case mfWater:     return 400_tick;
 		case mfNoSpawn:   return -1_tick;
 	}
-	UNREACHABLE("Unhandled mob family");
+	return -1_tick;
 }
 
 

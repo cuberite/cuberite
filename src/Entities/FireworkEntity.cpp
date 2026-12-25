@@ -23,11 +23,14 @@ cFireworkEntity::cFireworkEntity(cEntity * a_Creator, Vector3d a_Pos, const cIte
 
 void cFireworkEntity::HandlePhysics(std::chrono::milliseconds a_Dt, cChunk & a_Chunk)
 {
-	int RelX = POSX_TOINT - a_Chunk.GetPosX() * cChunkDef::Width;
-	int RelZ = POSZ_TOINT - a_Chunk.GetPosZ() * cChunkDef::Width;
-	int PosY = POSY_TOINT;
+	const Vector3i RelPos(
+		POSX_TOINT - a_Chunk.GetPosX() * cChunkDef::Width,
+		POSY_TOINT,
+		POSZ_TOINT - a_Chunk.GetPosZ() * cChunkDef::Width
+	);
+	const Vector3i AbovePos = RelPos.addedY(1);
 
-	if ((PosY < 0) || (PosY >= cChunkDef::Height))
+	if (!cChunkDef::IsValidHeight(RelPos) || !cChunkDef::IsValidHeight(AbovePos))
 	{
 		AddSpeedY(1);
 		AddPosition(GetSpeed() * (static_cast<double>(a_Dt.count()) / 1000));
@@ -36,7 +39,7 @@ void cFireworkEntity::HandlePhysics(std::chrono::milliseconds a_Dt, cChunk & a_C
 
 	if (m_IsInGround)
 	{
-		if (a_Chunk.GetBlock(RelX, POSY_TOINT + 1, RelZ) == E_BLOCK_AIR)
+		if (a_Chunk.GetBlock(AbovePos) == E_BLOCK_AIR)
 		{
 			m_IsInGround = false;
 		}
@@ -47,7 +50,7 @@ void cFireworkEntity::HandlePhysics(std::chrono::milliseconds a_Dt, cChunk & a_C
 	}
 	else
 	{
-		if (a_Chunk.GetBlock(RelX, POSY_TOINT + 1, RelZ) != E_BLOCK_AIR)
+		if (a_Chunk.GetBlock(AbovePos) != E_BLOCK_AIR)
 		{
 			OnHitSolidBlock(GetPosition(), BLOCK_FACE_YM);
 			return;

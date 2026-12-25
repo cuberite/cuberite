@@ -661,6 +661,11 @@ bool cItem::CanHaveEnchantment(int a_EnchantmentID)
 	{
 		return (HatOnlyEnchantments.count(a_EnchantmentID) > 0) || (ArmorEnchantments.count(a_EnchantmentID) > 0);
 	}
+	if (m_ItemType == E_ITEM_ELYTRA)
+	{
+		// Elytra only accepts general durability enchantments (e.g. Unbreaking), not chestplate armor enchantments:
+		return MiscEnchantments.count(a_EnchantmentID) > 0;
+	}
 	if (ItemCategory::IsArmor(m_ItemType))
 	{
 		return ArmorEnchantments.count(a_EnchantmentID) > 0;
