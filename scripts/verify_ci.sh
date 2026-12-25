@@ -115,4 +115,24 @@ else
 	echo "Skipping fuzz smoke sweep (no Fuzz* binaries found in $FUZZ_DIR/fuzz or $FUZZ_DIR/bin)."
 fi
 
+FUZZ_DEPS_DIR="$REPO_ROOT/build-fuzz-deps"
+if [[ -d "$FUZZ_DEPS_DIR" ]] && compgen -G "$FUZZ_DEPS_DIR/FuzzDep*" >/dev/null; then
+	echo "=== [4b/4] Dependency Fuzz Target Smoke Sweep ==="
+	mkdir -p /tmp/fuzz-verify-ci
+	for bin in "$FUZZ_DEPS_DIR"/FuzzDep*; do
+		if [[ -x "$bin" && ! -d "$bin" ]]; then
+			name="$(basename "$bin")"
+			log="/tmp/fuzz-verify-ci/${name}.log"
+			echo "  Smoke: $name (3s)"
+			if ! ASAN_OPTIONS=quarantine_size_mb=64:detect_leaks=0 \
+				UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \
+				"$bin" -artifact_prefix=/tmp/fuzz-verify-ci/ -max_total_time=3 -rss_limit_mb=512 -timeout=2 >"$log" 2>&1; then
+				echo "ERROR: $name failed! Full output:"
+				cat "$log"
+				exit 1
+			fi
+		fi
+	done
+fi
+
 echo "=== ALL LOCAL VERIFICATION CHECKS PASSED ==="

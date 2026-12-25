@@ -571,6 +571,7 @@ public:
 	};
 
 	cSlotAreaHorse(cHorse & a_Horse, cWindow & a_ParentWindow);
+	virtual bool CanAcceptPlayerPlacement(int a_SlotNum) const override { UNUSED(a_SlotNum); return false; }
 	virtual void Clicked(cPlayer & a_Player, int a_SlotNum, eClickAction a_ClickAction, const cItem & a_ClickedItem) override;
 	virtual const cItem * GetSlot(int a_SlotNum, cPlayer & a_Player) const override;
 	virtual void SetSlot(int a_SlotNum, cPlayer & a_Player, const cItem & a_Item) override;

@@ -44,6 +44,7 @@ TARGETS=(
 	"FuzzHTTPDiff:http_diff"
 	"FuzzProtocolDifferential:proto_diff"
 	"FuzzChunkAndPaletteDiff:chunk_diff"
+	"FuzzToLuaBindings:tolua_bindings"
 )
 
 OBJ_ARGS=()

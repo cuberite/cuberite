@@ -1,0 +1,62 @@
+
+// TestBindings.pkg
+
+// Standalone ToLua++ package for unit-testing real generated bindings over
+// self-contained Cuberite headers plus test-only inheritance hierarchies.
+
+$#include "Globals.h"
+$#include "../tests/Bindings/TestHierarchy.h"
+
+// Typedefs from Globals.h (matching src/Bindings/AllToLua.pkg):
+typedef signed long long Int64;
+typedef signed int       Int32;
+typedef signed short     Int16;
+typedef signed char      Int8;
+
+typedef unsigned long long UInt64;
+typedef unsigned int       UInt32;
+typedef unsigned short     UInt16;
+typedef unsigned char      UInt8;
+typedef unsigned char      Byte;
+
+// Standalone Cuberite headers (all link without cWorld / cServer):
+$cfile "Vector3.h"
+$cfile "StringUtils.h"
+$cfile "Defines.h"
+$cfile "ChatColor.h"
+$cfile "Color.h"
+$cfile "UUID.h"
+$cfile "Cuboid.h"
+$cfile "BoundingBox.h"
+$cfile "Enchantments.h"
+$cfile "CompositeChat.h"
+$cfile "IniFile.h"
+
+// Properly ordered 3-level test hierarchy (Base -> Mid -> Leaf):
+$cfile "../tests/Bindings/TestHierarchy.h"
+
+// Deliberately misordered 3-level hierarchy (Base -> Leaf -> Mid) to verify
+// runtime detection of GH #1789 (derived registered before intermediate base):
+class cBadOrderBase
+{
+	cBadOrderBase(void);
+	int AcceptsBadBase(const cBadOrderBase & a_Other) const;
+	int GetBadTag(void) const;
+};
+
+class cBadOrderLeaf : public cBadOrderMid
+{
+	cBadOrderLeaf(void);
+	int GetBadTag(void) const;
+};
+
+class cBadOrderMid : public cBadOrderBase
+{
+	cBadOrderMid(void);
+	int GetBadTag(void) const;
+};
+
+// Template aliases (matching src/Bindings/AllToLua.pkg):
+$renaming Vector3<double> @ Vector3d
+$renaming Vector3<float>  @ Vector3f
+$renaming Vector3<int>    @ Vector3i

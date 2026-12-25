@@ -1037,6 +1037,84 @@ end
 
 
 
+--- Wraps ToLua++'s output() function to rewrite raw C casts around tolua_tonumber() /
+-- tolua_tofieldnumber() into tolua_safe_number_cast<T>(...) (defined in src/Bindings/tolua++.h),
+-- eliminating float-cast-overflow UB when Lua passes NaN, +/-Inf, or out-of-range doubles.
+local function installSafeNumberCastHook()
+	local lineBuf = {}
+
+	local function rewriteSafeNumberCasts(a_Line)
+		if (not string.find(a_Line, "tolua_tonumber", 1, true)) and (not string.find(a_Line, "tolua_tofieldnumber", 1, true)) then
+			return a_Line
+		end
+		-- 1. Enum double-cast: ((EnumType) (int) tolua_tonumber(...)) / tolua_tofieldnumber(...)
+		a_Line = string.gsub(a_Line, "%(%(([^%(%)]+)%)%s*%(%s*[^%(%)]+%s*%)%s*(tolua_tonumber%b())%)", "(tolua_safe_number_cast< %1 >(%2))")
+		a_Line = string.gsub(a_Line, "%(%(([^%(%)]+)%)%s*%(%s*[^%(%)]+%s*%)%s*(tolua_tofieldnumber%b())%)", "(tolua_safe_number_cast< %1 >(%2))")
+		-- 2. Direct single cast: ((Type) tolua_tonumber(...)) / tolua_tofieldnumber(...)
+		a_Line = string.gsub(a_Line, "%(%(([^%(%)]+)%)%s*(tolua_tonumber%b())%)", "(tolua_safe_number_cast< %1 >(%2))")
+		a_Line = string.gsub(a_Line, "%(%(([^%(%)]+)%)%s*(tolua_tofieldnumber%b())%)", "(tolua_safe_number_cast< %1 >(%2))")
+		-- 3. Array index cast: (int)tolua_tonumber(...)
+		a_Line = string.gsub(a_Line, "%(int%)%s*(tolua_tonumber%b())", "tolua_safe_number_cast<int>(%1)")
+		return a_Line
+	end
+
+	local function flushLineBuf(a_AppendNewline)
+		if (#lineBuf > 0) then
+			local text = rewriteSafeNumberCasts(table.concat(lineBuf))
+			lineBuf = {}
+			write(text)
+		end
+		if a_AppendNewline then
+			write('\n')
+		end
+	end
+
+	output = function(...)
+		local arg = { ... }
+		local n = #arg
+		if (n == 0) then
+			return
+		end
+		for i = 1, n do
+			local chunk = arg[i]
+			if _cont and (not strfind(_cont, '[%(,"]')) and strfind(chunk, "^[%a_~]") then
+				lineBuf[#lineBuf + 1] = ' '
+			end
+			lineBuf[#lineBuf + 1] = chunk
+			if (chunk ~= '') then
+				_cont = strsub(chunk, -1, -1)
+			end
+		end
+		local last = arg[n]
+		if strfind(last, "[%/%)%;%{%}]$") then
+			_cont = nil
+			flushLineBuf(true)
+		elseif strfind(last, "\n$") then
+			flushLineBuf(false)
+		end
+	end
+
+	local oldPreRegister = pre_register_hook
+	pre_register_hook = function(a_Package)
+		flushLineBuf(false)
+		if oldPreRegister then
+			return oldPreRegister(a_Package)
+		end
+	end
+
+	local oldPostOutput = post_output_hook
+	post_output_hook = function(a_Package)
+		flushLineBuf(false)
+		if oldPostOutput then
+			return oldPostOutput(a_Package)
+		end
+	end
+end
+
+
+
+
+
 if not(TOLUA_VERSION) then
 	-- BindingsProcessor has been called standalone, invoke the entire ToLua++ machinery:
 	print("Generating Lua bindings and docs...")
@@ -1045,6 +1123,7 @@ if not(TOLUA_VERSION) then
 else
 	-- We're being executed from inside the ToLua++ parser. Install the needed hooks:
 	installEnumHook()
+	installSafeNumberCastHook()
 end
 
 

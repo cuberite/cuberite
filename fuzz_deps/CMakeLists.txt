@@ -78,6 +78,7 @@ add_subdirectory("${CUBERITE_ROOT}/lib/luaexpat" "${CMAKE_CURRENT_BINARY_DIR}/de
 add_subdirectory("${CUBERITE_ROOT}/lib/mbedtls" "${CMAKE_CURRENT_BINARY_DIR}/deps/mbedtls" EXCLUDE_FROM_ALL)
 add_subdirectory("${CUBERITE_ROOT}/lib/SQLiteCpp" "${CMAKE_CURRENT_BINARY_DIR}/deps/SQLiteCpp" EXCLUDE_FROM_ALL)
 add_subdirectory("${CUBERITE_ROOT}/lib/sqlite" "${CMAKE_CURRENT_BINARY_DIR}/deps/sqlite" EXCLUDE_FROM_ALL)
+add_subdirectory("${CUBERITE_ROOT}/lib/tolua++" "${CMAKE_CURRENT_BINARY_DIR}/deps/tolua++" EXCLUDE_FROM_ALL)
 
 function(add_dep_fuzzer TARGET)
 	add_executable(${TARGET} ${ARGN})
@@ -147,3 +148,14 @@ target_link_libraries(FuzzDepLua PRIVATE lualib luaexpat expat lsqlite sqlite3 T
 # 7. FuzzDepLibevent
 add_dep_fuzzer(FuzzDepLibevent FuzzDepLibevent.cpp)
 target_link_libraries(FuzzDepLibevent PRIVATE event_core_static event_extra_static event_pthreads_static Threads::Threads)
+
+# 8. FuzzDepToLua
+# tolualib keeps all DEP_FUZZ_COMPILE_FLAGS (including float-cast-overflow);
+# -fno-sanitize=float-cast-overflow remains scoped to lualib PRIVATE above.
+add_dep_fuzzer(FuzzDepToLua FuzzDepToLua.cpp)
+target_include_directories(FuzzDepToLua PRIVATE
+	"${CUBERITE_ROOT}/lib/tolua++/include"
+	"${CUBERITE_ROOT}/lib/lua/src"
+	"${CUBERITE_ROOT}/lib"
+)
+target_link_libraries(FuzzDepToLua PRIVATE tolualib lualib m)

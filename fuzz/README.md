@@ -32,6 +32,7 @@ This directory contains `libFuzzer` targets (with AddressSanitizer and Undefined
 ### Phase 4: TLS-HTTP, Lua Bindings, HTTP Client & World Generators
 - **`FuzzSslHTTPServerConnection`**: Fuzzes end-to-end TLS client ↔ `cSslHTTPServerConnection` (including >64 KiB bodies, arbitrary TCP framing, mid-request `Terminate()`/`OnRemoteClosed()`, and raw ciphertext injection).
 - **`FuzzLuaBindings`**: Fuzzes `cLuaState`, `cLuaJson` (`Parse`/`Serialize` with cycles, deep nesting, sparse arrays), `luaexpat`, in-memory `lsqlite3`, and sandboxed Lua 5.1 scripts.
+- **`FuzzToLuaBindings`**: Fuzzes Cuberite's real `tolua++`-generated C++ bindings (`FuzzToLua.pkg`, 23 standalone/value-type headers) via sandboxed Lua scripts, structured adversarial method dispatch (`NaN`/`±Inf`/`1e20`/`nil`/wrong `self`/metamethod tables), and cross-type/property/GC stress.
 - **`FuzzUrlClient`**: Fuzzes `cUrlClient`, `cUrlClientRequest`, and `cHttpSchemeHandler` via deterministic in-memory mock `cNetwork::Connect` (redirects, chunked TE, malformed responses, TLS PEM options).
 - **`FuzzGeneratingAndPrefabs`**: Fuzzes `cPrefab` (`ParseCharMap`, `ParseBlockImage`, `ParseConnectors`, `ParseDepthWeight`, rotations, `Draw`), `VerticalStrategy`, `VerticalLimit`, `cNoise`/`cPerlinNoise`/`cRidgedMultiNoise`, and `cStringAccumCommandOutputCallback`.
 - **`FuzzCubesetAndGenerators`**: Fuzzes `cPrefabPiecePool::LoadFromString` (raw + GZip Lua cubesets), `cPieceGeneratorBFSTree::PlacePieces`, `cBiomeGen` / `cTerrainHeightGen` (and caches), and cave/ravine structure generators.
@@ -65,7 +66,8 @@ ninja -C build-fuzz \
   FuzzSslHTTPServerConnection FuzzLuaBindings FuzzUrlClient \
   FuzzGeneratingAndPrefabs FuzzCubesetAndGenerators \
   FuzzRoundTrip FuzzInventoryConservation \
-  FuzzHTTPDiff FuzzProtocolDifferential FuzzChunkAndPaletteDiff
+  FuzzHTTPDiff FuzzProtocolDifferential FuzzChunkAndPaletteDiff \
+  FuzzToLuaBindings
 ```
 
 To also test Debug `ASSERT()` checks (recommended alongside `RelWithDebInfo`):
@@ -139,7 +141,8 @@ ninja -C build-fuzz-cov \
   FuzzSslHTTPServerConnection FuzzLuaBindings FuzzUrlClient \
   FuzzGeneratingAndPrefabs FuzzCubesetAndGenerators \
   FuzzRoundTrip FuzzInventoryConservation \
-  FuzzHTTPDiff FuzzProtocolDifferential FuzzChunkAndPaletteDiff
+  FuzzHTTPDiff FuzzProtocolDifferential FuzzChunkAndPaletteDiff \
+  FuzzToLuaBindings
 
 ./fuzz/run_coverage.sh /tmp/cuberite-fuzz-30m build-fuzz-cov /tmp/cuberite-fuzz-cov-report
 ```

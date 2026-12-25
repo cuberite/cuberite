@@ -517,3 +517,83 @@ add_cuberite_fuzzer(FuzzChunkAndPaletteDiff
 	${PROJECT_SOURCE_DIR}/src/WorldStorage/FastNBT.cpp
 )
 target_link_libraries(FuzzChunkAndPaletteDiff PRIVATE CuberiteProtocolFuzzLib libdeflate)
+
+# 27. Real tolua++-generated C++ bindings fuzzer for standalone/value-type Cuberite classes:
+set(FUZZ_TOLUA_GEN_DIR "${CMAKE_CURRENT_BINARY_DIR}/tolua_gen")
+set(FUZZ_TOLUA_GEN_CPP "${FUZZ_TOLUA_GEN_DIR}/FuzzToLuaBindings_gen.cpp")
+set(FUZZ_TOLUA_GEN_H   "${FUZZ_TOLUA_GEN_DIR}/FuzzToLuaBindings_gen.h")
+set(FUZZ_TOLUA_PKG     "${CMAKE_CURRENT_SOURCE_DIR}/FuzzToLua.pkg")
+set(FUZZ_TOLUA_SCRIPT  "${CMAKE_CURRENT_SOURCE_DIR}/GenerateFuzzToLuaBindings.lua")
+
+set(FUZZ_TOLUA_HEADERS
+	${PROJECT_SOURCE_DIR}/src/Vector3.h
+	${PROJECT_SOURCE_DIR}/src/ChunkDef.h
+	${PROJECT_SOURCE_DIR}/src/BiomeDef.h
+	${PROJECT_SOURCE_DIR}/src/IniFile.h
+	${PROJECT_SOURCE_DIR}/src/BlockType.h
+	${PROJECT_SOURCE_DIR}/src/BlockInfo.h
+	${PROJECT_SOURCE_DIR}/src/StringUtils.h
+	${PROJECT_SOURCE_DIR}/src/Defines.h
+	${PROJECT_SOURCE_DIR}/src/ChatColor.h
+	${PROJECT_SOURCE_DIR}/src/Color.h
+	${PROJECT_SOURCE_DIR}/src/EffectID.h
+	${PROJECT_SOURCE_DIR}/src/Enchantments.h
+	${PROJECT_SOURCE_DIR}/src/Item.h
+	${PROJECT_SOURCE_DIR}/src/ItemGrid.h
+	${PROJECT_SOURCE_DIR}/src/Cuboid.h
+	${PROJECT_SOURCE_DIR}/src/BoundingBox.h
+	${PROJECT_SOURCE_DIR}/src/BlockArea.h
+	${PROJECT_SOURCE_DIR}/src/Generating/ChunkDesc.h
+	${PROJECT_SOURCE_DIR}/src/CraftingRecipes.h
+	${PROJECT_SOURCE_DIR}/src/CompositeChat.h
+	${PROJECT_SOURCE_DIR}/src/UUID.h
+	${PROJECT_SOURCE_DIR}/src/Mobs/MonsterTypes.h
+	${PROJECT_SOURCE_DIR}/src/Registries/CustomStatistics.h
+)
+
+add_custom_command(
+	OUTPUT ${FUZZ_TOLUA_GEN_CPP} ${FUZZ_TOLUA_GEN_H}
+	COMMAND ${CMAKE_COMMAND} -E make_directory "${FUZZ_TOLUA_GEN_DIR}"
+	COMMAND $<TARGET_FILE:lua> "${FUZZ_TOLUA_SCRIPT}" "${PROJECT_SOURCE_DIR}" "${FUZZ_TOLUA_PKG}" "${FUZZ_TOLUA_GEN_CPP}" "${FUZZ_TOLUA_GEN_H}"
+	WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/src"
+	DEPENDS
+		lua
+		${FUZZ_TOLUA_SCRIPT}
+		${FUZZ_TOLUA_PKG}
+		${PROJECT_SOURCE_DIR}/src/Bindings/BindingsProcessor.lua
+		${FUZZ_TOLUA_HEADERS}
+	COMMENT "Generating standalone tolua++ C++ bindings for FuzzToLuaBindings"
+)
+
+if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+	# Generated tolua++ code contains old-style casts and unused variables; keep full sanitizers enabled:
+	set_source_files_properties("${FUZZ_TOLUA_GEN_CPP}" PROPERTIES COMPILE_OPTIONS -Wno-everything)
+elseif(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+	set_source_files_properties("${FUZZ_TOLUA_GEN_CPP}" PROPERTIES COMPILE_OPTIONS -w)
+endif()
+
+add_cuberite_fuzzer(FuzzToLuaBindings
+	FuzzToLuaBindings.cpp
+	${FUZZ_TOLUA_GEN_CPP}
+	${PROJECT_SOURCE_DIR}/src/BiomeDef.cpp
+	${PROJECT_SOURCE_DIR}/src/BlockArea.cpp
+	${PROJECT_SOURCE_DIR}/src/BlockInfo.cpp
+	${PROJECT_SOURCE_DIR}/src/BoundingBox.cpp
+	${PROJECT_SOURCE_DIR}/src/CraftingRecipes.cpp
+	${PROJECT_SOURCE_DIR}/src/Cuboid.cpp
+	${PROJECT_SOURCE_DIR}/src/Generating/ChunkDesc.cpp
+)
+target_include_directories(FuzzToLuaBindings PRIVATE
+	"${FUZZ_TOLUA_GEN_DIR}"
+	"${PROJECT_SOURCE_DIR}/src/Bindings"
+)
+target_include_directories(FuzzToLuaBindings SYSTEM PRIVATE
+	${PROJECT_SOURCE_DIR}/lib/lua/src
+	${PROJECT_SOURCE_DIR}/lib/tolua++/include
+	${PROJECT_SOURCE_DIR}/lib
+)
+target_link_libraries(FuzzToLuaBindings PRIVATE
+	CuberiteProtocolFuzzLib
+	lualib
+	tolualib
+)

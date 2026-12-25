@@ -60,7 +60,8 @@ RUN cmake -B /src/build-fuzz -G Ninja \
         FuzzInventoryConservation \
         FuzzHTTPDiff \
         FuzzProtocolDifferential \
-        FuzzChunkAndPaletteDiff
+        FuzzChunkAndPaletteDiff \
+        FuzzToLuaBindings
 
 ENV ASAN_SYMBOLIZER_PATH=/usr/bin/llvm-symbolizer
 ENV UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1

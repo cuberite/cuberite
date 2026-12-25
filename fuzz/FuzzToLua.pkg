@@ -1,0 +1,50 @@
+// FuzzToLua.pkg
+//
+// Standalone tolua++ package covering Cuberite's pure value-type and standalone
+// headers from src/Bindings/AllToLua.pkg for libFuzzer + ASan + UBSan fuzzing
+// of Cuberite's real tolua++-generated C++ binding functions.
+
+$#include "Globals.h"
+
+// Typedefs from Globals.h (matching src/Bindings/AllToLua.pkg):
+typedef signed long long Int64;
+typedef signed int       Int32;
+typedef signed short     Int16;
+typedef signed char      Int8;
+
+typedef unsigned long long UInt64;
+typedef unsigned int       UInt32;
+typedef unsigned short     UInt16;
+typedef unsigned char      UInt8;
+
+typedef unsigned char Byte;
+
+// Core geometry, math, and basic types:
+$cfile "Vector3.h"
+$cfile "ChunkDef.h"
+$cfile "BiomeDef.h"
+$cfile "IniFile.h"
+$cfile "BlockType.h"
+$cfile "BlockInfo.h"
+$cfile "StringUtils.h"
+$cfile "Defines.h"
+$cfile "ChatColor.h"
+$cfile "Color.h"
+$cfile "EffectID.h"
+$cfile "Enchantments.h"
+$cfile "Item.h"
+$cfile "ItemGrid.h"
+$cfile "Cuboid.h"
+$cfile "BoundingBox.h"
+$cfile "BlockArea.h"
+$cfile "Generating/ChunkDesc.h"
+$cfile "CraftingRecipes.h"
+$cfile "CompositeChat.h"
+$cfile "UUID.h"
+$cfile "Mobs/MonsterTypes.h"
+$cfile "Registries/CustomStatistics.h"
+
+// Aliases (matching src/Bindings/AllToLua.pkg):
+$renaming Vector3<double> @ Vector3d
+$renaming Vector3<float>  @ Vector3f
+$renaming Vector3<int>    @ Vector3i

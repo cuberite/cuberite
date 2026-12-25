@@ -50,7 +50,7 @@ jobs:
             CompositeChat-exe FastRandom-exe \
             BasicGeneratorTest LoadablePieces PieceRotation PieceGeneratorBFSTree \
             HTTPMessageParser_file-exe HTTPRegressionTest-exe LuaThreadStress Google-exe EnumInterfaces-exe \
-            StressEvent-exe LockdepTest-exe ProtocolSoundness-exe SchematicFileSerializer-exe UUIDTest
+            StressEvent-exe LockdepTest-exe ProtocolSoundness-exe SchematicFileSerializer-exe ToLuaBindingsTest UUIDTest
 
       - name: Run unit tests under ASan + UBSan
         run: |
@@ -60,7 +60,7 @@ jobs:
             ctest --test-dir build-san --output-on-failure -E 'UrlClient-test|Google-test'
 
   fuzz-build-and-smoke:
-    name: Build & Smoke-Test All 27 Fuzz Targets
+    name: Build & Smoke-Test All 28 Fuzz Targets
     timeout-minutes: 45
     runs-on: ubuntu-latest
 
@@ -83,7 +83,7 @@ jobs:
             -DBUILD_FUZZERS=ON \
             -DCMAKE_POLICY_VERSION_MINIMUM=3.5
 
-      - name: Build all 27 fuzz targets
+      - name: Build all 28 fuzz targets
         env:
           ASAN_OPTIONS: detect_leaks=0
         run: |
@@ -96,7 +96,8 @@ jobs:
             FuzzSslHTTPServerConnection FuzzLuaBindings FuzzUrlClient \
             FuzzGeneratingAndPrefabs FuzzCubesetAndGenerators \
             FuzzRoundTrip FuzzInventoryConservation \
-            FuzzHTTPDiff FuzzProtocolDifferential FuzzChunkAndPaletteDiff
+            FuzzHTTPDiff FuzzProtocolDifferential FuzzChunkAndPaletteDiff \
+            FuzzToLuaBindings
 
       - name: Smoke-test fuzz targets (2s each)
         run: |
@@ -112,7 +113,8 @@ jobs:
             FuzzSslHTTPServerConnection FuzzLuaBindings FuzzUrlClient \
             FuzzGeneratingAndPrefabs FuzzCubesetAndGenerators \
             FuzzRoundTrip FuzzInventoryConservation \
-            FuzzHTTPDiff FuzzProtocolDifferential FuzzChunkAndPaletteDiff; do
+            FuzzHTTPDiff FuzzProtocolDifferential FuzzChunkAndPaletteDiff \
+            FuzzToLuaBindings; do
             echo "=== Smoke-testing $t ==="
             log="/tmp/fuzz-smoke/${t}.log"
             if ! ASAN_OPTIONS=quarantine_size_mb=64:detect_leaks=0 \
@@ -131,4 +133,57 @@ jobs:
         with:
           name: fuzz-smoke-artifacts
           path: /tmp/fuzz-smoke
+          if-no-files-found: ignore
+
+  fuzz-deps-smoke:
+    name: Build & Smoke-Test Vendored Dependency Fuzzers
+    timeout-minutes: 30
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: 'recursive'
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: sudo apt-get update && sudo apt-get install -y ninja-build clang lld llvm
+
+      - name: Configure & build fuzz_deps targets
+        run: |
+          cmake -S fuzz_deps -B build-fuzz-deps -G Ninja \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_EXE_LINKER_FLAGS="-fuse-ld=lld" \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+          ninja -C build-fuzz-deps \
+            FuzzDepExpat FuzzDepJsonCpp FuzzDepMbedTLS FuzzDepLibdeflate \
+            FuzzDepSQLite FuzzDepLua FuzzDepLibevent FuzzDepToLua
+
+      - name: Smoke-test fuzz_deps targets (2s each)
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/fuzz-deps-smoke
+          for t in \
+            FuzzDepExpat FuzzDepJsonCpp FuzzDepMbedTLS FuzzDepLibdeflate \
+            FuzzDepSQLite FuzzDepLua FuzzDepLibevent FuzzDepToLua; do
+            echo "=== Smoke-testing $t ==="
+            log="/tmp/fuzz-deps-smoke/${t}.log"
+            if ! ASAN_OPTIONS=quarantine_size_mb=64:detect_leaks=0 \
+                 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 \
+                 ./build-fuzz-deps/$t -artifact_prefix=/tmp/fuzz-deps-smoke/ -max_total_time=2 -rss_limit_mb=512 -timeout=2 >"$log" 2>&1; then
+              echo "ERROR: $t failed smoke test! Full log:"
+              cat "$log"
+              exit 1
+            fi
+            tail -n 3 "$log"
+          done
+
+      - name: Upload fuzz_deps smoke crash artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-deps-smoke-artifacts
+          path: /tmp/fuzz-deps-smoke
           if-no-files-found: ignore
