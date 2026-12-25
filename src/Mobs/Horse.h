@@ -2,6 +2,7 @@
 #pragma once
 
 #include "PassiveMonster.h"
+#include "../OwnedItem.h"
 #include "../UI/WindowOwner.h"
 
 
@@ -17,6 +18,7 @@ class cHorse:
 public:
 
 	cHorse(int Type, int Color, int Style, int TameTimes);
+	virtual ~cHorse(void) override;
 
 	CLASS_PROTODEF(cHorse)
 
@@ -46,8 +48,8 @@ public:
 	@param a_SaddleItem should be either a type of horse armor or empty. */
 	void SetHorseArmor(cItem a_ArmorItem);
 
-	const cItem & GetHorseSaddle()    const { return m_Saddle; }
-	const cItem & GetHorseArmorItem() const { return m_Armor;  }
+	const cItem & GetHorseSaddle()    const { return m_Saddle.GetLegacyReadOnly(); }
+	const cItem & GetHorseArmorItem() const { return m_Armor.GetLegacyReadOnly();  }
 
 	virtual void GetBreedingItems(cItems & a_Items) override
 	{
@@ -62,7 +64,7 @@ private:
 	bool m_bHasChest, m_bIsEating, m_bIsRearing, m_bIsMouthOpen, m_bIsTame;
 	int m_Type, m_Color, m_Style, m_TimesToTame, m_TameAttemptTimes, m_RearTickCount;
 	float m_MaxSpeed;
-	cItem m_Saddle;
-	cItem m_Armor;
+	cOwnedItem m_Saddle;
+	cOwnedItem m_Armor;
 
 } ;

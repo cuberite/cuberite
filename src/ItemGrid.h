@@ -10,6 +10,7 @@
 
 #include "Item.h"
 #include "LazyArray.h"
+#include "OwnedItem.h"
 
 
 
@@ -33,6 +34,7 @@ public:
 	typedef std::vector<cListener *> cListeners;
 
 	cItemGrid(int a_Width, int a_Height);
+	~cItemGrid(void);
 
 	// tolua_begin
 	int GetWidth   (void) const { return m_Width; }
@@ -160,6 +162,29 @@ public:
 	/** Adds the specified damage to the specified item; returns true if the item broke (but the item is left intact) */
 	bool DamageItem(int a_X, int a_Y, short a_Amount);
 
+	// ---- New conservation-safe plugin API (preferred over raw SetSlot / ChangeSlotCount) ----
+
+	/** Returns a strictly read-only, non-depositable cItemView of the specified slot. */
+	cItemView GetSlotView(int a_SlotNum) const;
+	cItemView GetSlotView(int a_X, int a_Y) const;
+
+	/** Conserving transfer: atomically moves up to a_MaxMove items from a_SrcSlotNum in this grid
+	into a_DstSlotNum in a_DstGrid using the ESBMC-verified TransferMove kernel.
+	Returns the exact number of items moved. */
+	int TransferSlotTo(int a_SrcSlotNum, cItemGrid & a_DstGrid, int a_DstSlotNum, int a_MaxMove = 64);
+
+	/** Conserving swap: atomically swaps a_SlotNum in this grid with a_OtherSlotNum in a_OtherGrid
+	using the ESBMC-verified TransferSwap kernel. Returns true iff swapped. */
+	bool SwapSlots(int a_SlotNum, cItemGrid & a_OtherGrid, int a_OtherSlotNum);
+
+	/** Explicit authorized Source: mints a_Blueprint into an empty slot a_SlotNum and records the mint
+	in ItemLedger. Returns false if the slot is invalid or already occupied. */
+	bool MintSlot(int a_SlotNum, const cItem & a_Blueprint, const AString & a_Reason);
+
+	/** Explicit authorized Sink: burns all items in a_SlotNum and records the burn in ItemLedger.
+	Returns the number of items burned. */
+	int BurnSlot(int a_SlotNum, const AString & a_Reason);
+
 	// tolua_end
 
 
@@ -175,6 +200,19 @@ public:
 	*/
 	void GenerateRandomLootWithBooks(const cLootProbab * a_LootProbabs, size_t a_CountLootProbabs, int a_NumSlots, int a_Seed);
 
+	/** Direct C++ access to the underlying move-only cOwnedItem slot for verified TCB transfers. */
+	cOwnedItem & GetOwnedSlot(int a_SlotNum);
+	const cOwnedItem & GetOwnedSlot(int a_SlotNum) const;
+
+	/** Atomically moves the item out of a_SlotNum into a move-only cOwnedItem, emptying the slot. */
+	[[nodiscard]] cOwnedItem TakeOwnedSlot(int a_SlotNum);
+
+	/** Atomically moves or merges a_Item into a_SlotNum, returning any leftover cOwnedItem that did not fit. */
+	[[nodiscard]] cOwnedItem PutOwnedSlot(int a_SlotNum, cOwnedItem && a_Item);
+
+	/** Atomically drains all non-empty slots in this grid into a_Out (leaving the grid empty). */
+	void DrainToOwnedItems(cOwnedItems & a_Out);
+
 	/** Adds a callback that gets called whenever a slot changes. Must not be called from within the listener callback! */
 	void AddListener(cListener & a_Listener);
 
@@ -186,7 +224,7 @@ public:
 protected:
 	int     m_Width;
 	int     m_Height;
-	cLazyArray<cItem> m_Slots;
+	cLazyArray<cOwnedItem> m_Slots;
 
 	cListeners       m_Listeners;    ///< Listeners which should be notified on slot changes; the pointers are not owned by this object
 	cCriticalSection m_CSListeners;  ///< CS that guards the m_Listeners against multi-thread access

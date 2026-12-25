@@ -88,9 +88,13 @@ bool cBrewingstandEntity::Tick(std::chrono::milliseconds a_Dt, cChunk & a_Chunk)
 		// Decrease item count, full stacks are allowed in the ingredient slot
 		cItem Ingredient = m_Contents.GetSlot(bsIngredient);
 		Ingredient.m_ItemCount -= 1;
+		if (Ingredient.m_ItemCount <= 0)
+		{
+			Ingredient.Empty();
+		}
 		m_Contents.SetSlot(bsIngredient, Ingredient);
 
-		// Fuel slot
+		// Fuel slot: set m_RemainingFuel BEFORE SetSlot(bsFuel) so OnSlotChanged does not burn a second blaze powder:
 		m_RemainingFuel--;
 		if (m_RemainingFuel <= 0)
 		{
@@ -98,8 +102,12 @@ bool cBrewingstandEntity::Tick(std::chrono::milliseconds a_Dt, cChunk & a_Chunk)
 			{
 				cItem Fuel = m_Contents.GetSlot(bsFuel);
 				Fuel.m_ItemCount -= 1;
-				m_Contents.SetSlot(bsFuel, Fuel);
+				if (Fuel.m_ItemCount <= 0)
+				{
+					Fuel.Empty();
+				}
 				m_RemainingFuel = 20;
+				m_Contents.SetSlot(bsFuel, Fuel);
 				BroadcastProgress(1, m_RemainingFuel);
 			}
 		}
@@ -207,6 +215,10 @@ void cBrewingstandEntity::OnSlotChanged(cItemGrid * a_ItemGrid, int a_SlotNum)
 			BroadcastProgress(1, m_RemainingFuel);
 			cItem Fuel = m_Contents.GetSlot(bsFuel);
 			Fuel.m_ItemCount -= 1;
+			if (Fuel.m_ItemCount <= 0)
+			{
+				Fuel.Empty();
+			}
 			m_Contents.SetSlot(bsFuel, Fuel);
 		}
 	}
@@ -254,6 +266,11 @@ void cBrewingstandEntity::OnSlotChanged(cItemGrid * a_ItemGrid, int a_SlotNum)
 			m_CurrentBrewingRecipes[i] = Recipe;
 			m_Results[i] = Recipe->Output.CopyOne();
 			Stop = false;
+		}
+		else
+		{
+			m_CurrentBrewingRecipes[i] = nullptr;
+			m_Results[i].Clear();
 		}
 	}
 

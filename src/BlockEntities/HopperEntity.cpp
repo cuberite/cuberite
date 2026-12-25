@@ -5,6 +5,9 @@
 
 #include "Globals.h"
 #include "HopperEntity.h"
+#include "../ItemLedger.h"
+#include "../ItemSlotAdapters.h"
+#include "../ItemTransferKernels.h"
 #include "../Chunk.h"
 #include "../Entities/Player.h"
 #include "../Entities/Pickup.h"
@@ -230,7 +233,13 @@ bool cHopperEntity::MovePickupsIn(cChunk & a_Chunk)
 
 		bool operator () (cEntity & a_Entity)
 		{
-			if (!a_Entity.IsPickup())
+			if (!a_Entity.IsTicking() || !a_Entity.IsPickup())
+			{
+				return false;
+			}
+
+			auto & Pickup = static_cast<cPickup &>(a_Entity);
+			if (Pickup.IsCollected() || Pickup.GetOwnedItem().IsEmpty())
 			{
 				return false;
 			}
@@ -241,7 +250,7 @@ bool cHopperEntity::MovePickupsIn(cChunk & a_Chunk)
 
 			if (Distance < 0.5)
 			{
-				if (TrySuckPickupIn(static_cast<cPickup &>(a_Entity)))
+				if (TrySuckPickupIn(Pickup))
 				{
 					return false;
 				}
@@ -252,29 +261,34 @@ bool cHopperEntity::MovePickupsIn(cChunk & a_Chunk)
 
 		bool TrySuckPickupIn(cPickup & a_Pickup)
 		{
-			cItem & Item = a_Pickup.GetItem();
+			if (a_Pickup.IsCollected() || !a_Pickup.IsTicking())
+			{
+				return false;
+			}
+
+			if (a_Pickup.GetOwnedItem().IsEmpty())
+			{
+				a_Pickup.MarkCollected();
+				return false;
+			}
 
 			for (int i = 0; i < ContentsWidth * ContentsHeight; i++)
 			{
-				if (m_Contents.IsSlotEmpty(i))
+				ItemSlotAdapters::cItemGridSlot DestSlot(m_Contents, i);
+				bool Collected = a_Pickup.IsCollected();
+				const int32_t Moved = ItemTransferKernels::TransferPickupClaim(
+					Collected,
+					a_Pickup.IsTicking(),
+					a_Pickup.GetOwnedItem(),
+					DestSlot
+				);
+				if (Moved > 0)
 				{
 					m_bFoundPickupsAbove = true;
-					m_Contents.SetSlot(i, Item);
-					a_Pickup.Destroy();  // Kill pickup
-
-					return true;
-				}
-				else if (m_Contents.GetSlot(i).IsEqual(Item) && !m_Contents.GetSlot(i).IsFullStack())
-				{
-					m_bFoundPickupsAbove = true;
-
-					auto PreviousCount = m_Contents.GetSlot(i).m_ItemCount;
-
-					Item.m_ItemCount -= m_Contents.ChangeSlotCount(i, Item.m_ItemCount) - PreviousCount;  // Set count to however many items were added
-
-					if (Item.IsEmpty())
+					if (Collected)
 					{
-						a_Pickup.Destroy();  // Kill pickup if all items were added
+						a_Pickup.MarkCollected();
+						a_Pickup.Destroy();
 					}
 					return true;
 				}
@@ -415,11 +429,12 @@ bool cHopperEntity::MoveItemsFromFurnace(cChunk & a_Chunk)
 	}
 
 	// Try move from the output slot:
-	if (MoveItemsFromSlot(*furnace, cFurnaceEntity::fsOutput))
+	if (!furnace->GetOutputSlot().IsEmpty())
 	{
-		cItem NewOutput(furnace->GetOutputSlot());
-		furnace->SetOutputSlot(NewOutput.AddCount(-1));
-		return true;
+		if (MoveItemsFromSlot(*furnace, cFurnaceEntity::fsOutput))
+		{
+			return true;
+		}
 	}
 
 	// No output moved, check if we can move an empty bucket out of the fuel slot:
@@ -427,7 +442,6 @@ bool cHopperEntity::MoveItemsFromFurnace(cChunk & a_Chunk)
 	{
 		if (MoveItemsFromSlot(*furnace, cFurnaceEntity::fsFuel))
 		{
-			furnace->SetFuelSlot(cItem());
 			return true;
 		}
 	}
@@ -453,7 +467,6 @@ bool cHopperEntity::MoveItemsFromGrid(cBlockEntityWithItems & a_Entity)
 		}
 		if (MoveItemsFromSlot(a_Entity, i))
 		{
-			Grid.ChangeSlotCount(i, -1);
 			return true;
 		}
 	}
@@ -466,36 +479,35 @@ bool cHopperEntity::MoveItemsFromGrid(cBlockEntityWithItems & a_Entity)
 
 bool cHopperEntity::MoveItemsFromSlot(cBlockEntityWithItems & a_Entity, int a_SlotNum)
 {
-	cItem One(a_Entity.GetSlot(a_SlotNum).CopyOne());
+	if (a_Entity.GetSlot(a_SlotNum).IsEmpty())
+	{
+		return false;
+	}
+	const cItem One(a_Entity.GetSlot(a_SlotNum).CopyOne());
+	ItemSlotAdapters::cItemGridSlot SrcSlot(a_Entity.GetContents(), a_SlotNum);
 	for (int i = 0; i < ContentsWidth * ContentsHeight; i++)
 	{
-		if (m_Contents.IsSlotEmpty(i))
+		if (!m_Contents.IsSlotEmpty(i) && !m_Contents.GetSlot(i).IsEqual(One))
 		{
-			if (cPluginManager::Get()->CallHookHopperPullingItem(*m_World, *this, i, a_Entity, a_SlotNum))
-			{
-				// Plugin disagrees with the move
-				continue;
-			}
-
-			m_Contents.SetSlot(i, One);
-			return true;
+			continue;
 		}
-		else if (m_Contents.GetSlot(i).IsEqual(One))
+		if (cPluginManager::Get()->CallHookHopperPullingItem(*m_World, *this, i, a_Entity, a_SlotNum))
 		{
-			if (cPluginManager::Get()->CallHookHopperPullingItem(*m_World, *this, i, a_Entity, a_SlotNum))
-			{
-				// Plugin disagrees with the move
-				continue;
-			}
+			// Plugin disagrees with the move
+			continue;
+		}
 
-			auto PreviousCount = m_Contents.GetSlot(i).m_ItemCount;
-			m_Contents.ChangeSlotCount(i, 1);
+		// Re-verify source after Lua hook and delegate to ESBMC-verified TransferHopperPush:
+		const cItem & CurrentSrc = a_Entity.GetSlot(a_SlotNum);
+		if (CurrentSrc.IsEmpty() || !CurrentSrc.IsEqual(One))
+		{
+			return false;
+		}
 
-			if (PreviousCount + 1 == m_Contents.GetSlot(i).m_ItemCount)
-			{
-				// Successfully added a new item. (Failure condition consistutes: stack full)
-				return true;
-			}
+		ItemSlotAdapters::cItemGridSlot DstSlot(m_Contents, i);
+		if (ItemTransferKernels::TransferHopperPush(SrcSlot, DstSlot))
+		{
+			return true;
 		}
 	}
 	return false;
@@ -532,6 +544,11 @@ bool cHopperEntity::MoveItemsToChest(cChunk & a_Chunk, Vector3i a_Coords)
 bool cHopperEntity::MoveItemsToFurnace(cChunk & a_Chunk, Vector3i a_Coords, NIBBLETYPE a_HopperMeta)
 {
 	auto furnace = static_cast<cFurnaceEntity *>(a_Chunk.GetBlockEntity(a_Coords));
+	if (furnace == nullptr)
+	{
+		FLOGWARNING("{0}: A furnace entity was not found where expected, at {1}", __FUNCTION__, a_Coords);
+		return false;
+	}
 	if (a_HopperMeta == E_META_HOPPER_FACING_YM)
 	{
 		// Feed the input slot of the furnace
@@ -569,6 +586,7 @@ bool cHopperEntity::MoveItemsToGrid(cBlockEntityWithItems & a_Entity)
 bool cHopperEntity::MoveItemsToSlot(cBlockEntityWithItems & a_Entity, int a_DstSlotNum)
 {
 	cItemGrid & Grid = a_Entity.GetContents();
+	ItemSlotAdapters::cItemGridSlot DstSlot(Grid, a_DstSlotNum);
 	if (Grid.IsSlotEmpty(a_DstSlotNum))
 	{
 		// The slot is empty, move the first non-empty slot from our contents:
@@ -576,14 +594,19 @@ bool cHopperEntity::MoveItemsToSlot(cBlockEntityWithItems & a_Entity, int a_DstS
 		{
 			if (!m_Contents.IsSlotEmpty(i))
 			{
+				const cItem One(m_Contents.GetSlot(i).CopyOne());
 				if (cPluginManager::Get()->CallHookHopperPushingItem(*m_World, *this, i, a_Entity, a_DstSlotNum))
 				{
 					// A plugin disagrees with the move
 					continue;
 				}
-				Grid.SetSlot(a_DstSlotNum, m_Contents.GetSlot(i).CopyOne());
-				m_Contents.ChangeSlotCount(i, -1);
-				return true;
+				// Re-validate source after Lua hook and delegate to ESBMC-verified TransferHopperPush:
+				if (m_Contents.IsSlotEmpty(i) || !m_Contents.GetSlot(i).IsEqual(One))
+				{
+					return false;
+				}
+				ItemSlotAdapters::cItemGridSlot HopperSlot(m_Contents, i);
+				return ItemTransferKernels::TransferHopperPush(HopperSlot, DstSlot);
 			}
 		}
 		return false;
@@ -591,23 +614,27 @@ bool cHopperEntity::MoveItemsToSlot(cBlockEntityWithItems & a_Entity, int a_DstS
 	else
 	{
 		// The slot is taken, try to top it up:
-		const cItem & DestSlot = Grid.GetSlot(a_DstSlotNum);
-		if (DestSlot.IsFullStack())
+		const cItem DestSnapshot(Grid.GetSlot(a_DstSlotNum));
+		if (DestSnapshot.IsFullStack())
 		{
 			return false;
 		}
 		for (int i = 0; i < ContentsWidth * ContentsHeight; i++)
 		{
-			if (m_Contents.GetSlot(i).IsEqual(DestSlot))
+			if (m_Contents.GetSlot(i).IsEqual(DestSnapshot))
 			{
 				if (cPluginManager::Get()->CallHookHopperPushingItem(*m_World, *this, i, a_Entity, a_DstSlotNum))
 				{
 					// A plugin disagrees with the move
 					continue;
 				}
-				Grid.ChangeSlotCount(a_DstSlotNum, 1);
-				m_Contents.ChangeSlotCount(i, -1);
-				return true;
+				// Re-validate source after Lua hook and delegate to ESBMC-verified TransferHopperPush:
+				if (m_Contents.IsSlotEmpty(i) || !m_Contents.GetSlot(i).IsEqual(DestSnapshot))
+				{
+					return false;
+				}
+				ItemSlotAdapters::cItemGridSlot HopperSlot(m_Contents, i);
+				return ItemTransferKernels::TransferHopperPush(HopperSlot, DstSlot);
 			}
 		}
 		return false;

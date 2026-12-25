@@ -21,6 +21,8 @@
 #include "UI/BeaconWindow.h"
 #include "UI/EnchantingWindow.h"
 #include "Item.h"
+#include "ItemTransferKernels.h"
+#include "OwnedItem.h"
 #include "Mobs/Monster.h"
 #include "ChatColor.h"
 #include "Items/ItemHandler.h"
@@ -906,6 +908,7 @@ void cClientHandle::HandleEnchantItem(UInt8 a_WindowID, UInt8 a_Enchantment)
 
 	// Bail out if something's wrong with the window:
 	if (
+		(m_Player == nullptr) ||
 		(m_Player->GetWindow() == nullptr) ||
 		(static_cast<UInt8>(m_Player->GetWindow()->GetWindowID()) != a_WindowID) ||
 		(m_Player->GetWindow()->GetWindowType() != cWindow::wtEnchantment)
@@ -917,45 +920,46 @@ void cClientHandle::HandleEnchantItem(UInt8 a_WindowID, UInt8 a_Enchantment)
 
 	cEnchantingWindow * Window = static_cast<cEnchantingWindow *>(m_Player->GetWindow());
 	const auto BaseEnchantmentLevel = Window->GetProperty(a_Enchantment);
-	if (BaseEnchantmentLevel <= 0)
+	const cItem * TargetSlot = Window->m_SlotArea->GetSlot(0, *m_Player);
+	const cItem * LapisSlot = Window->m_SlotArea->GetSlot(1, *m_Player);
+	const bool HasValidTarget = (
+		(TargetSlot != nullptr) &&
+		!TargetSlot->IsEmpty() &&
+		cItem::IsEnchantable(TargetSlot->m_ItemType) &&
+		TargetSlot->m_Enchantments.IsEmpty()
+	);
+	const bool IsValidLapis = (
+		(LapisSlot != nullptr) &&
+		(LapisSlot->m_ItemType == E_ITEM_DYE) &&
+		(LapisSlot->m_ItemDamage == E_META_DYE_BLUE)
+	);
+	const int32_t LapisRequired = static_cast<int32_t>(a_Enchantment) + 1;
+	const int32_t XpRequired = (BaseEnchantmentLevel > 0) ? m_Player->XpForLevel(BaseEnchantmentLevel) : 0;
+
+	if (!ItemTransferKernels::ValidateEnchantTransaction(
+		HasValidTarget,
+		HasValidTarget ? static_cast<int32_t>(TargetSlot->m_ItemCount) : 0,
+		static_cast<int32_t>(BaseEnchantmentLevel),
+		Window->m_SlotArea->HasEnchantedOption(a_Enchantment),
+		m_Player->IsGameModeCreative(),
+		IsValidLapis,
+		(LapisSlot != nullptr) ? static_cast<int32_t>(LapisSlot->m_ItemCount) : 0,
+		LapisRequired,
+		m_Player->GetCurrentXp(),
+		XpRequired
+	))
 	{
-		LOGD("Player \"%s\" selected unavailable enchantment (level <= 0) - hacked client?", GetUsername().c_str());
+		LOGD("Player \"%s\" selected unavailable enchantment - hacked client?", GetUsername().c_str());
 		return;
 	}
 
-	// Validate survival XP and lapis (must be actual blue dye / lapis lazuli) BEFORE consuming option or mutating player state:
-	const bool IsCreative = m_Player->IsGameModeCreative();
-	cItem LapisStack;
-	const auto LapisRequired = a_Enchantment + 1;
-	if (!IsCreative)
+	// Survival players must have XP and lapis removed:
+	if (!m_Player->IsGameModeCreative())
 	{
-		const auto XpRequired = m_Player->XpForLevel(BaseEnchantmentLevel);
-		const auto * LapisPtr = Window->m_SlotArea->GetSlot(1, *m_Player);
-		if (LapisPtr == nullptr)
-		{
-			return;
-		}
-		LapisStack = *LapisPtr;
-		const bool HasValidLapis = (LapisStack.m_ItemType == E_ITEM_DYE) &&
-			(LapisStack.m_ItemDamage == E_META_DYE_BLUE) &&
-			(LapisStack.m_ItemCount >= LapisRequired);
-		if ((m_Player->GetCurrentXp() < XpRequired) || !HasValidLapis)
-		{
-			LOGD("Player \"%s\" selected unavailable enchantment - hacked client?", GetUsername().c_str());
-			return;
-		}
-	}
+		auto LapisStack = *LapisSlot;  // A copy of the lapis stack.
 
-	// Acquire the enchanted item BEFORE deducting XP and lapis so an empty option never charges the player:
-	cItem EnchantedItem = Window->m_SlotArea->SelectEnchantedOption(a_Enchantment);
-	if (EnchantedItem.IsEmpty())
-	{
-		return;
-	}
-
-	// Survival players have XP and lapis deducted only after confirming a valid EnchantedItem:
-	if (!IsCreative)
-	{
+		// We need to reduce the player's level by the number of lapis required.
+		// However we need to keep the resulting percentage filled the same.
 		const auto TargetLevel = m_Player->GetXpLevel() - LapisRequired;
 		const auto CurrentFillPercent = m_Player->GetXpPercentage();
 
@@ -973,8 +977,16 @@ void cClientHandle::HandleEnchantItem(UInt8 a_WindowID, UInt8 a_Enchantment)
 		Window->m_SlotArea->SetSlot(1, *m_Player, LapisStack);
 	}
 
-	// Set the item slot to our new enchanted item:
-	Window->m_SlotArea->SetSlot(0, *m_Player, EnchantedItem);
+	// Atomically extract slot 0 into a move-only cOwnedItem and transform it in-place with the
+	// non-depositable enchantment preview (physically impossible to materialize an item from empty):
+	const cEnchantOptionPreview Preview = Window->m_SlotArea->GetEnchantedOptionPreview(a_Enchantment);
+	cItem CurrentTarget(*TargetSlot);
+	cOwnedItem OwnedTarget = cOwnedItem::AdoptFromLegacy(CurrentTarget);
+	cOwnedItem EnchantedOwned = cOwnedItem::ApplyEnchantPreview(std::move(OwnedTarget), Preview, "HandleEnchantItem");
+	Window->m_SlotArea->ClearEnchantmentOptions();
+
+	// Set the item slot to our transformed enchanted item:
+	Window->m_SlotArea->SetSlot(0, *m_Player, cOwnedItem::ReleaseToLegacy(std::move(EnchantedOwned)));
 	m_Player->PermuteEnchantmentSeed();
 }
 
@@ -1497,6 +1509,9 @@ void cClientHandle::HandleBlockDigFinished(Vector3i a_BlockPos, eBlockFace a_Blo
 	// Apply hunger:
 	m_Player->AddFoodExhaustion(0.025);
 
+	// Snapshot tool BEFORE applying durability loss so a 1-durability tool breaking on the final block still harvests it:
+	const cItem UsedTool(m_Player->GetEquippedItem());
+
 	// Damage the tool, but not for 0 hardness blocks:
 	m_Player->UseEquippedItem(cBlockInfo::IsOneHitDig(DugBlock) ? cItemHandler::dlaBreakBlockInstant : cItemHandler::dlaBreakBlock);
 
@@ -1504,7 +1519,7 @@ void cClientHandle::HandleBlockDigFinished(Vector3i a_BlockPos, eBlockFace a_Blo
 	Vector3i absPos(a_BlockPos);
 	if (m_Player->IsGameModeSurvival())
 	{
-		World->DropBlockAsPickups(absPos, m_Player, &m_Player->GetEquippedItem());
+		World->DropBlockAsPickups(absPos, m_Player, &UsedTool);
 	}
 	else
 	{

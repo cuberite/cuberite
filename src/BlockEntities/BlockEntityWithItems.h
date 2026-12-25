@@ -42,6 +42,8 @@ public:  // tolua_export
 
 	// cBlockEntity overrides:
 	virtual cItems ConvertToPickups() const override;
+	virtual bool HasStoredItemsToDrop(void) const override { return true; }
+	virtual cItems DrainToPickups(void) override;
 	virtual void CopyFrom(const cBlockEntity & a_Src) override;
 
 	// tolua_begin

@@ -23,9 +23,32 @@ cFlowerPotEntity::cFlowerPotEntity(BLOCKTYPE a_BlockType, NIBBLETYPE a_BlockMeta
 
 
 
+cFlowerPotEntity::~cFlowerPotEntity(void)
+{
+	// Chunk unload or world shutdown serializes live flower pots beforehand:
+	m_Item.ClearAfterLegacyTransfer();
+}
+
+
+
+
+
 cItems cFlowerPotEntity::ConvertToPickups() const
 {
-	return cItem(m_Item);
+	return cItem(m_Item.GetLegacyReadOnly());
+}
+
+
+
+
+
+cItems cFlowerPotEntity::DrainToPickups(void)
+{
+	if (m_Item.IsEmpty())
+	{
+		return cItems();
+	}
+	return cOwnedItem::ReleaseToLegacy(std::move(m_Item));
 }
 
 
@@ -36,7 +59,8 @@ void cFlowerPotEntity::CopyFrom(const cBlockEntity & a_Src)
 {
 	Super::CopyFrom(a_Src);
 	auto & src = static_cast<const cFlowerPotEntity &>(a_Src);
-	m_Item = src.m_Item;
+	m_Item.ClearAfterLegacyTransfer();
+	m_Item = cOwnedItem::AdoptFromLegacyCopy(src.m_Item.GetLegacyReadOnly());
 }
 
 
@@ -55,7 +79,8 @@ bool cFlowerPotEntity::UsedBy(cPlayer * a_Player)
 	cItem SelectedItem = a_Player->GetInventory().GetEquippedItem();
 	if (IsFlower(SelectedItem.m_ItemType, SelectedItem.m_ItemDamage))
 	{
-		m_Item = SelectedItem.CopyOne();
+		cItem One(SelectedItem.CopyOne());
+		m_Item = cOwnedItem::AdoptFromLegacy(One);
 		if (!a_Player->IsGameModeCreative())
 		{
 			a_Player->GetInventory().RemoveOneEquippedItem();

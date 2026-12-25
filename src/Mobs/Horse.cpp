@@ -32,6 +32,17 @@ cHorse::cHorse(int Type, int Color, int Style, int TameTimes) :
 
 
 
+cHorse::~cHorse(void)
+{
+	// Chunk unload or world shutdown serializes horse equipment before freeing:
+	m_Saddle.ClearAfterLegacyTransfer();
+	m_Armor.ClearAfterLegacyTransfer();
+}
+
+
+
+
+
 void cHorse::Tick(std::chrono::milliseconds a_Dt, cChunk & a_Chunk)
 {
 	Super::Tick(a_Dt, a_Chunk);
@@ -203,7 +214,8 @@ void cHorse::SetHorseSaddle(cItem a_Saddle)
 		return;  // Invalid item
 	}
 
-	m_Saddle = std::move(a_Saddle);
+	m_Saddle.ClearAfterLegacyTransfer();
+	m_Saddle = cOwnedItem::AdoptFromLegacy(a_Saddle);
 	m_World->BroadcastEntityMetadata(*this);
 }
 
@@ -222,7 +234,8 @@ void cHorse::SetHorseArmor(cItem a_Armor)
 		return;  // Invalid item
 	}
 
-	m_Armor = std::move(a_Armor);
+	m_Armor.ClearAfterLegacyTransfer();
+	m_Armor = cOwnedItem::AdoptFromLegacy(a_Armor);
 	m_World->BroadcastEntityMetadata(*this);
 }
 
@@ -232,7 +245,7 @@ void cHorse::SetHorseArmor(cItem a_Armor)
 
 int cHorse::GetHorseArmour(void) const
 {
-	switch (m_Armor.m_ItemType)
+	switch (m_Armor.GetLegacyReadOnly().m_ItemType)
 	{
 		case E_ITEM_EMPTY:               return 0;
 		case E_ITEM_IRON_HORSE_ARMOR:    return 1;
@@ -241,7 +254,7 @@ int cHorse::GetHorseArmour(void) const
 
 		default:
 		{
-			LOGWARN("cHorse::GetHorseArmour: Invalid armour item (%d)", m_Armor.m_ItemType);
+			LOGWARN("cHorse::GetHorseArmour: Invalid armour item (%d)", m_Armor.GetLegacyReadOnly().m_ItemType);
 			return 0;
 		}
 	}
@@ -266,11 +279,17 @@ void cHorse::GetDrops(cItems & a_Drops, cEntity * a_Killer)
 	AddRandomDropItem(a_Drops, 0, 2 + LootingLevel, E_ITEM_LEATHER);
 	if (IsSaddled())
 	{
-		a_Drops.push_back(m_Saddle);
+		a_Drops.push_back(cOwnedItem::ReleaseToLegacy(std::move(m_Saddle)));
 	}
 	if (!m_Armor.IsEmpty())
 	{
-		a_Drops.push_back(m_Armor);
+		a_Drops.push_back(cOwnedItem::ReleaseToLegacy(std::move(m_Armor)));
+	}
+	// Immediately close any open cHorseWindow so players cannot withdraw items during the 1s death timer:
+	const auto Window = GetWindow();
+	if (Window != nullptr)
+	{
+		Window->OwnerDestroyed();
 	}
 }
 

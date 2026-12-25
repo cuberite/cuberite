@@ -41,6 +41,7 @@ void cDispenserEntity::DropSpenseFromSlot(cChunk & a_Chunk, int a_SlotNum)
 	}
 
 	BLOCKTYPE DispBlock = DispChunk->GetBlock(DispRelCoord);
+	NIBBLETYPE DispMeta = DispChunk->GetMeta(DispRelCoord);
 	auto DispAbsCoord = DispChunk->RelativeToAbsolute(DispRelCoord);
 
 	// Dispense the item:
@@ -63,7 +64,7 @@ void cDispenserEntity::DropSpenseFromSlot(cChunk & a_Chunk, int a_SlotNum)
 				case E_BLOCK_STATIONARY_WATER:
 				case E_BLOCK_WATER:
 				{
-					if (ScoopUpLiquid(a_SlotNum, E_ITEM_WATER_BUCKET))
+					if ((DispMeta == 0) && ScoopUpLiquid(a_SlotNum, E_ITEM_WATER_BUCKET))
 					{
 						DispChunk->SetBlock(DispRelCoord, E_BLOCK_AIR, 0);
 					}
@@ -72,7 +73,7 @@ void cDispenserEntity::DropSpenseFromSlot(cChunk & a_Chunk, int a_SlotNum)
 				case E_BLOCK_STATIONARY_LAVA:
 				case E_BLOCK_LAVA:
 				{
-					if (ScoopUpLiquid(a_SlotNum, E_ITEM_LAVA_BUCKET))
+					if ((DispMeta == 0) && ScoopUpLiquid(a_SlotNum, E_ITEM_LAVA_BUCKET))
 					{
 						DispChunk->SetBlock(DispRelCoord, E_BLOCK_AIR, 0);
 					}
@@ -92,6 +93,14 @@ void cDispenserEntity::DropSpenseFromSlot(cChunk & a_Chunk, int a_SlotNum)
 			LOGD("Dispensing water bucket in slot %d; DispBlock is \"%s\" (%d).", a_SlotNum, ItemTypeToString(DispBlock).c_str(), DispBlock);
 			if (EmptyLiquidBucket(DispBlock, a_SlotNum))
 			{
+				if (cFluidSimulator::CanWashAway(DispBlock))
+				{
+					auto Drops = m_World->PickupsFromBlock(DispAbsCoord, nullptr, nullptr);
+					if (!Drops.empty())
+					{
+						m_World->SpawnItemPickups(Drops, Vector3d(DispAbsCoord) + Vector3d(0.5, 0.5, 0.5));
+					}
+				}
 				DispChunk->SetBlock(DispRelCoord, E_BLOCK_WATER, 0);
 			}
 			else
@@ -106,6 +115,14 @@ void cDispenserEntity::DropSpenseFromSlot(cChunk & a_Chunk, int a_SlotNum)
 			LOGD("Dispensing lava bucket in slot %d; DispBlock is \"%s\" (%d).", a_SlotNum, ItemTypeToString(DispBlock).c_str(), DispBlock);
 			if (EmptyLiquidBucket(DispBlock, a_SlotNum))
 			{
+				if (cFluidSimulator::CanWashAway(DispBlock))
+				{
+					auto Drops = m_World->PickupsFromBlock(DispAbsCoord, nullptr, nullptr);
+					if (!Drops.empty())
+					{
+						m_World->SpawnItemPickups(Drops, Vector3d(DispAbsCoord) + Vector3d(0.5, 0.5, 0.5));
+					}
+				}
 				DispChunk->SetBlock(DispRelCoord, E_BLOCK_LAVA, 0);
 			}
 			else

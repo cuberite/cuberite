@@ -4,6 +4,7 @@
 #include "WindowOwner.h"
 #include "SlotArea.h"
 #include "../Item.h"
+#include "../ItemTransferKernels.h"
 #include "../ClientHandle.h"
 #include "../Entities/Player.h"
 #include "../Entities/Pickup.h"
@@ -673,16 +674,8 @@ void cWindow::OnLeftPaintEnd(cPlayer & a_Player)
 	const int ToEachSlot = static_cast<int>(ToDistribute.m_ItemCount) / static_cast<int>(SlotNums.size());
 	const int NumDistributed = DistributeItemToSlots(a_Player, ToDistribute, ToEachSlot, SlotNums);
 
-	// Remove the items distributed from the dragging item:
-	const int Remaining = static_cast<int>(a_Player.GetDraggingItem().m_ItemCount) - NumDistributed;
-	if (Remaining <= 0)
-	{
-		a_Player.GetDraggingItem().Empty();
-	}
-	else
-	{
-		a_Player.GetDraggingItem().m_ItemCount = static_cast<char>(Remaining);
-	}
+	// Remove the exact number of items distributed from the move-only dragging cursor:
+	(void)a_Player.GetOwnedDraggingItem().DeductForAdapter(NumDistributed);
 
 	if (auto * Client = a_Player.GetClientHandle(); Client != nullptr)
 	{
@@ -716,16 +709,8 @@ void cWindow::OnRightPaintEnd(cPlayer & a_Player)
 	cItem ToDistribute(a_Player.GetDraggingItem());
 	const int NumDistributed = DistributeItemToSlots(a_Player, ToDistribute, 1, SlotNums);
 
-	// Remove the items distributed from the dragging item:
-	const int Remaining = static_cast<int>(a_Player.GetDraggingItem().m_ItemCount) - NumDistributed;
-	if (Remaining <= 0)
-	{
-		a_Player.GetDraggingItem().Empty();
-	}
-	else
-	{
-		a_Player.GetDraggingItem().m_ItemCount = static_cast<char>(Remaining);
-	}
+	// Remove the exact number of items distributed from the move-only dragging cursor:
+	(void)a_Player.GetOwnedDraggingItem().DeductForAdapter(NumDistributed);
 
 	if (auto * Client = a_Player.GetClientHandle(); Client != nullptr)
 	{
@@ -763,8 +748,8 @@ void cWindow::OnMiddlePaintEnd(cPlayer & a_Player)
 	const int StackSize = DraggingItem.GetMaxStackSize();
 	if (0 < DistributeItemToSlots(a_Player, DraggingItem, StackSize, SlotNums, false))
 	{
-		// If any items were distributed, set dragging item empty
-		a_Player.GetDraggingItem().Empty();
+		// If any items were distributed, clear creative dragging cursor explicitly:
+		cOwnedItem::Burn(a_Player.GetOwnedDraggingItem().Take(), "cWindow::CreativeMiddlePaint");
 	}
 
 	if (auto * Client = a_Player.GetClientHandle(); Client != nullptr)
@@ -790,8 +775,8 @@ int cWindow::DistributeItemToSlots(cPlayer & a_Player, const cItem & a_Item, int
 		return 0;
 	}
 
-	// Distribute to individual slots, keep track of how many items were actually distributed (full stacks etc.)
-	int NumDistributed = 0;
+	std::vector<ItemSlotAdapters::cSlotAreaSlot> TargetSlots;
+	TargetSlots.reserve(a_SlotNums.size());
 	for (cSlotNums::const_iterator itr = a_SlotNums.begin(), end = a_SlotNums.end(); itr != end; ++itr)
 	{
 		int LocalSlotNum = 0;
@@ -801,56 +786,34 @@ int cWindow::DistributeItemToSlots(cPlayer & a_Player, const cItem & a_Item, int
 			LOGWARNING("%s: Bad SlotArea for slot %d", __FUNCTION__, *itr);
 			continue;
 		}
-
 		if (!Area->CanAcceptPlayerPlacement(LocalSlotNum))
 		{
 			continue;
 		}
-		const cItem * SlotPtr = Area->GetSlot(LocalSlotNum, a_Player);
-		if (SlotPtr == nullptr)
-		{
-			continue;
-		}
+		TargetSlots.emplace_back(*Area, LocalSlotNum, a_Player);
+	}
 
-		// Modify the item at the slot and read back actual count stored so read-only / restricted
-		// slot areas (e.g. crafting output, armor slots) never silently destroy survival items:
-		cItem AtSlot(*SlotPtr);
-		const int BeforeCount = AtSlot.IsEmpty() ? 0 : static_cast<int>(AtSlot.m_ItemCount);
-		const int MaxStack = AtSlot.GetMaxStackSize();
-		if (AtSlot.IsEmpty())
-		{
-			// Empty, just move all of it there:
-			cItem ToStore(a_Item);
-			const int ToPlace = std::min(a_NumToEachSlot, static_cast<int>(a_Item.GetMaxStackSize()));
-			if (ToPlace <= 0)
-			{
-				continue;
-			}
-			ToStore.m_ItemCount = static_cast<char>(ToPlace);
-			Area->SetSlot(LocalSlotNum, a_Player, ToStore);
-		}
-		else if (AtSlot.IsEqual(a_Item))
-		{
-			// Occupied, add and cap at MaxStack:
-			const int CanStore = std::min(a_NumToEachSlot, MaxStack - static_cast<int>(AtSlot.m_ItemCount));
-			if (CanStore <= 0)
-			{
-				continue;
-			}
-			AtSlot.m_ItemCount = static_cast<char>(static_cast<int>(AtSlot.m_ItemCount) + CanStore);
-			Area->SetSlot(LocalSlotNum, a_Player, AtSlot);
-		}
-		else
-		{
-			continue;
-		}
+	if (TargetSlots.empty())
+	{
+		return 0;
+	}
 
-		const cItem * AfterPtr = Area->GetSlot(LocalSlotNum, a_Player);
-		const int AfterCount = ((AfterPtr != nullptr) && !AfterPtr->IsEmpty()) ? static_cast<int>(AfterPtr->m_ItemCount) : 0;
-		if (AfterCount > BeforeCount)
-		{
-			NumDistributed += (AfterCount - BeforeCount);
-		}
-	}  // for itr - SlotNums[]
+	if (a_LimitItems)
+	{
+		// Survival drag-paint executes the exact ESBMC-verified TransferDistributePaint template:
+		cItem Pool(a_Item);
+		ItemSlotAdapters::cItemRefSlot PoolSlot(Pool);
+		return ItemTransferKernels::TransferDistributePaint(PoolSlot, TargetSlots.data(), TargetSlots.size(), a_NumToEachSlot);
+	}
+
+	// Creative middle-click drag-paint (a_LimitItems == false) mints a fresh stack per painted slot:
+	int NumDistributed = 0;
+	for (auto & Target : TargetSlots)
+	{
+		cItem CreativeStack(a_Item);
+		CreativeStack.m_ItemCount = static_cast<char>(std::min(a_NumToEachSlot, static_cast<int>(a_Item.GetMaxStackSize())));
+		ItemSlotAdapters::cItemRefSlot CreativeSlot(CreativeStack);
+		NumDistributed += ItemTransferKernels::TransferMove(CreativeSlot, Target, a_NumToEachSlot);
+	}
 	return NumDistributed;
 }

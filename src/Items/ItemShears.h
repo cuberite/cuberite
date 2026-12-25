@@ -22,40 +22,14 @@ public:
 
 
 
-	virtual bool OnDiggingBlock(
-		cWorld * a_World,
-		cPlayer * a_Player,
-		const cItem & a_HeldItem,
-		const Vector3i a_ClickedBlockPos,
-		eBlockFace a_ClickedBlockFace
-	) const override
-	{
-		BLOCKTYPE Block;
-		NIBBLETYPE BlockMeta;
-		if (!a_World->GetBlockTypeMeta(a_ClickedBlockPos, Block, BlockMeta))
-		{
-			return false;
-		}
-
-		if ((Block == E_BLOCK_LEAVES) || (Block == E_BLOCK_NEW_LEAVES))
-		{
-			a_World->DropBlockAsPickups(a_ClickedBlockPos, a_Player, &a_HeldItem);
-			return true;
-		}
-
-		return false;
-	}
-
-
-
-
-
 	virtual bool CanHarvestBlock(BLOCKTYPE a_BlockType) const override
 	{
 		switch (a_BlockType)
 		{
 			case E_BLOCK_COBWEB:
 			case E_BLOCK_DEAD_BUSH:
+			case E_BLOCK_LEAVES:
+			case E_BLOCK_NEW_LEAVES:
 			case E_BLOCK_VINES:
 			{
 				return true;

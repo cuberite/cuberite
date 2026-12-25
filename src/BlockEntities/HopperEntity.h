@@ -78,7 +78,7 @@ protected:
 	/** Moves items from the specified a_Entity's Contents into this hopper. Returns true if contents have changed. */
 	bool MoveItemsFromGrid(cBlockEntityWithItems & a_Entity);
 
-	/** Moves one piece from the specified itemstack into this hopper. Returns true if contents have changed. Doesn't change the itemstack. */
+	/** Atomically moves one piece from the specified entity slot into this hopper (decrementing the source slot). Returns true if contents have changed. */
 	bool MoveItemsFromSlot(cBlockEntityWithItems & a_Entity, int a_SrcSlotNum);
 
 	/** Moves items to the chest at the specified absolute coords. Returns true if contents have changed */

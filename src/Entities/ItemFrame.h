@@ -2,6 +2,7 @@
 #pragma once
 
 #include "HangingEntity.h"
+#include "../OwnedItem.h"
 
 
 
@@ -20,14 +21,22 @@ public:  // tolua_export
 	CLASS_PROTODEF(cItemFrame)
 
 	cItemFrame(eBlockFace a_BlockFace, Vector3d a_Pos);
+	virtual ~cItemFrame(void) override;
 
 	// tolua_begin
 
 	/** Returns the item in the frame */
-	const cItem & GetItem(void) const { return m_Item; }
+	const cItem & GetItem(void) const { return m_Item.GetLegacyReadOnly(); }
 
-	/** Set the item in the frame */
-	void SetItem(cItem & a_Item) { m_Item = a_Item; }
+	/** Returns a strictly read-only, non-depositable view of the item in the frame. */
+	cItemView GetItemView(void) const { return m_Item.View(); }
+
+	/** Set the item in the frame (legacy plugin compatibility). */
+	void SetItem(cItem & a_Item)
+	{
+		m_Item.ClearAfterLegacyTransfer();
+		m_Item = cOwnedItem::AdoptFromLegacyCopy(a_Item);
+	}
 
 	/** Returns the rotation from the item in the frame */
 	Byte GetItemRotation(void) const { return m_ItemRotation; }
@@ -44,7 +53,7 @@ private:
 	virtual void OnRightClicked(cPlayer & a_Player) override;
 	virtual void SpawnOn(cClientHandle & a_ClientHandle) override;
 
-	cItem m_Item;
+	cOwnedItem m_Item;
 	Byte m_ItemRotation;
 
 };  // tolua_export

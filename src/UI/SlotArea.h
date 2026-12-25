@@ -9,6 +9,8 @@
 #pragma once
 
 #include "../Inventory.h"
+#include "../ItemSlotAdapters.h"
+#include "../OwnedItem.h"
 
 
 
@@ -44,6 +46,14 @@ public:
 	/** Returns true if a player may place or drag-paint items directly into the given slot.
 	Output-only slots (e.g. crafting and anvil result slots) override this to return false. */
 	virtual bool CanAcceptPlayerPlacement(int a_SlotNum) const { UNUSED(a_SlotNum); return true; }
+
+	/** Returns true if the specified slot is a virtual or read-only output slot (crafting slot 0,
+	anvil slot 2, furnace slot 2) that must never absorb items or be drained by double-click. */
+	virtual bool IsSlotReadOnly(int a_SlotNum) const { UNUSED(a_SlotNum); return false; }
+
+	/** Returns true if a_Item (or an empty item) is permitted in a_SlotNum (enforces typed armor,
+	beacon, enchanting, furnace fuel, and horse slots across clicks, number-key swaps, and paints). */
+	virtual bool CanAcceptItem(int a_SlotNum, const cItem & a_Item) const { UNUSED(a_SlotNum); UNUSED(a_Item); return true; }
 
 	/** Called to set an item in the specified slot for the specified player */
 	virtual void SetSlot(int a_SlotNum, cPlayer & a_Player, const cItem & a_Item) = 0;
@@ -186,6 +196,7 @@ public:
 
 	/** Distributing the stack is allowed only for compatible items (helmets into helmet slot etc.) */
 	virtual bool CanAcceptPlayerPlacement(int a_SlotNum) const override { UNUSED(a_SlotNum); return false; }
+	virtual bool CanAcceptItem(int a_SlotNum, const cItem & a_Item) const override { return a_Item.IsEmpty() || CanPlaceArmorInSlot(a_SlotNum, a_Item); }
 	virtual void DistributeStack(cItem & a_ItemStack, cPlayer & a_Player, bool a_ShouldApply, bool a_KeepEmptySlots, bool a_BackFill) override;
 
 	/** Called when a player clicks in the window. Parameters taken from the click packet. */
@@ -271,6 +282,7 @@ public:
 
 	// cSlotAreaTemporary overrides:
 	virtual bool CanAcceptPlayerPlacement(int a_SlotNum) const override { return (a_SlotNum != 0); }
+	virtual bool IsSlotReadOnly(int a_SlotNum) const override { return (a_SlotNum == 0); }
 	virtual void Clicked        (cPlayer & a_Player, int a_SlotNum, eClickAction a_ClickAction, const cItem & a_ClickedItem) override;
 	virtual void DblClicked     (cPlayer & a_Player, int a_SlotNum) override;
 	virtual void OnPlayerRemoved(cPlayer & a_Player) override;
@@ -329,6 +341,7 @@ public:
 
 	// cSlotArea overrides:
 	virtual bool CanAcceptPlayerPlacement(int a_SlotNum) const override { return (a_SlotNum != 2); }
+	virtual bool IsSlotReadOnly(int a_SlotNum) const override { return (a_SlotNum == 2); }
 	virtual void Clicked(cPlayer & a_Player, int a_SlotNum, eClickAction a_ClickAction, const cItem & a_ClickedItem) override;
 	virtual void ShiftClicked(cPlayer & a_Player, int a_SlotNum, const cItem & a_ClickedItem) override;
 	virtual void DistributeStack(cItem & a_ItemStack, cPlayer & a_Player, bool a_ShouldApply, bool a_KeepEmptySlots, bool a_BackFill) override;
@@ -372,6 +385,7 @@ public:
 	static bool IsPlaceableItem(short a_ItemType);
 
 	virtual bool          CanAcceptPlayerPlacement(int a_SlotNum) const override { UNUSED(a_SlotNum); return false; }
+	virtual bool          CanAcceptItem(int a_SlotNum, const cItem & a_Item) const override { UNUSED(a_SlotNum); return a_Item.IsEmpty() || IsPlaceableItem(a_Item.m_ItemType); }
 	virtual void          Clicked(cPlayer & a_Player, int a_SlotNum, eClickAction a_ClickAction, const cItem & a_ClickedItem) override;
 	virtual void          DistributeStack(cItem & a_ItemStack, cPlayer & a_Player, bool a_ShouldApply, bool a_KeepEmptySlots, bool a_BackFill) override;
 	virtual const cItem * GetSlot(int a_SlotNum, cPlayer & a_Player) const override;
@@ -399,6 +413,7 @@ public:
 
 	// cSlotArea overrides:
 	virtual bool CanAcceptPlayerPlacement(int a_SlotNum) const override { UNUSED(a_SlotNum); return false; }
+	virtual bool CanAcceptItem(int a_SlotNum, const cItem & a_Item) const override;
 	virtual void Clicked(cPlayer & a_Player, int a_SlotNum, eClickAction a_ClickAction, const cItem & a_ClickedItem) override;
 	virtual void DistributeStack(cItem & a_ItemStack, cPlayer & a_Player, bool a_ShouldApply, bool a_KeepEmptySlots, bool a_BackFill) override;
 	virtual void SetSlot(int a_SlotNum, cPlayer & a_Player, const cItem & a_Item) override;
@@ -410,9 +425,15 @@ public:
 	/* Get the number of bookshelves which are near the enchanting table */
 	unsigned GetBookshelvesCount(cWorld & a_World);
 
-	/* Return the enchanted item matching the chosen option (0, 1, 2)
-	Ownership of the cItem is transferred to the caller. */
-	cItem SelectEnchantedOption(size_t a_EnchantOption);
+	/* Return the read-only enchantment preview matching the chosen option (0, 1, 2).
+	Cannot materialize an item stack on its own; must be applied to an owned item in slot 0. */
+	cEnchantOptionPreview GetEnchantedOptionPreview(size_t a_EnchantOption) const;
+
+	/** Returns true iff a_EnchantOption currently holds a valid enchantment preview. */
+	bool HasEnchantedOption(size_t a_EnchantOption) const;
+
+	/** Clears all cached enchantment options and resets window properties to prevent stale-option duplication. */
+	void ClearEnchantmentOptions(void);
 
 protected:
 
@@ -420,7 +441,7 @@ protected:
 	void UpdateResult(cPlayer & a_Player);
 
 	Vector3i m_BlockPos;
-	std::array<cItem, 3> m_EnchantedItemOptions;
+	std::array<cEnchantOptionPreview, 3> m_EnchantedItemOptions;
 };
 
 
@@ -492,6 +513,8 @@ public:
 	virtual ~cSlotAreaFurnace() override;
 
 	virtual bool          CanAcceptPlayerPlacement(int a_SlotNum) const override { return (a_SlotNum == 0); }
+	virtual bool          IsSlotReadOnly(int a_SlotNum) const override { return (a_SlotNum == 2); }
+	virtual bool          CanAcceptItem(int a_SlotNum, const cItem & a_Item) const override;
 	virtual void          Clicked(cPlayer & a_Player, int a_SlotNum, eClickAction a_ClickAction, const cItem & a_ClickedItem) override;
 	virtual void          DistributeStack(cItem & a_ItemStack, cPlayer & a_Player, bool a_ShouldApply, bool a_KeepEmptySlots, bool a_BackFill) override;
 	virtual const cItem * GetSlot(int a_SlotNum, cPlayer & a_Player) const override;
@@ -575,6 +598,178 @@ public:
 	virtual const cItem * GetSlot(int a_SlotNum, cPlayer & a_Player) const override;
 	virtual void SetSlot(int a_SlotNum, cPlayer & a_Player, const cItem & a_Item) override;
 	virtual void DistributeStack(cItem & a_ItemStack, cPlayer & a_Player, bool a_ShouldApply, bool a_KeepEmptySlots, bool a_BackFill) override;
+	virtual bool CanAcceptPlayerPlacement(int a_SlotNum) const override { UNUSED(a_SlotNum); return false; }
+	virtual bool CanAcceptItem(int a_SlotNum, const cItem & a_Item) const override;
 private:
 	cHorse & m_Horse;
 };
+
+
+
+
+
+namespace ItemSlotAdapters
+{
+	/** Adapts a single cSlotArea slot to ItemTransferKernels::SlotConcept with read-only,
+	type-acceptance, post-write read-back verification, and ItemLedger accounting. */
+	class cSlotAreaSlot
+	{
+	public:
+		cSlotAreaSlot(cSlotArea & a_Area, int a_SlotNum, cPlayer & a_Player) :
+			m_Area(&a_Area),
+			m_SlotNum(a_SlotNum),
+			m_Player(&a_Player)
+		{
+		}
+
+		const cItem & GetLegacyReadOnly(void) const
+		{
+			static const cItem s_Empty;
+			const cItem * Ptr = m_Area->GetSlot(m_SlotNum, *m_Player);
+			return (Ptr != nullptr) ? *Ptr : s_Empty;
+		}
+
+		bool IsValid(void) const
+		{
+			const cItem * Ptr = m_Area->GetSlot(m_SlotNum, *m_Player);
+			if (Ptr == nullptr)
+			{
+				return false;
+			}
+			if (Ptr->IsEmpty())
+			{
+				return true;
+			}
+			const int32_t Max = static_cast<int32_t>(Ptr->GetMaxStackSize());
+			const int32_t Cnt = static_cast<int32_t>(Ptr->m_ItemCount);
+			return (Max >= 1) && (Max <= ItemTransferKernels::MAX_VANILLA_STACK_SIZE) && (Cnt >= 0) && (Cnt <= Max);
+		}
+
+		bool IsEmpty(void) const
+		{
+			const cItem * Ptr = m_Area->GetSlot(m_SlotNum, *m_Player);
+			return (Ptr == nullptr) || Ptr->IsEmpty();
+		}
+
+		bool IsReadOnly(void) const
+		{
+			return m_Area->IsSlotReadOnly(m_SlotNum) || (m_Area->GetSlot(m_SlotNum, *m_Player) == nullptr);
+		}
+
+		int32_t GetCount(void) const
+		{
+			const cItem * Ptr = m_Area->GetSlot(m_SlotNum, *m_Player);
+			return ((Ptr == nullptr) || Ptr->IsEmpty()) ? 0 : static_cast<int32_t>(Ptr->m_ItemCount);
+		}
+
+		int32_t GetMaxStack(void) const
+		{
+			const cItem * Ptr = m_Area->GetSlot(m_SlotNum, *m_Player);
+			return ((Ptr == nullptr) || Ptr->IsEmpty())
+				? ItemTransferKernels::MAX_VANILLA_STACK_SIZE
+				: static_cast<int32_t>(Ptr->GetMaxStackSize());
+		}
+
+		template <typename OtherSlotT>
+		bool CanStackWith(const OtherSlotT & a_Other) const
+		{
+			return !IsEmpty() && !a_Other.IsEmpty() && GetLegacyReadOnly().IsEqual(a_Other.GetLegacyReadOnly());
+		}
+
+		template <typename OtherSlotT>
+		bool CanAcceptFrom(const OtherSlotT & a_Src) const
+		{
+			return !IsReadOnly() && m_Area->CanAcceptItem(m_SlotNum, a_Src.GetLegacyReadOnly());
+		}
+
+		int32_t DeductForAdapter(int32_t a_Amount)
+		{
+			if (IsReadOnly() || (a_Amount <= 0) || IsEmpty())
+			{
+				return 0;
+			}
+			cItem Updated(GetLegacyReadOnly());
+			const int32_t Before = static_cast<int32_t>(Updated.m_ItemCount);
+			const int32_t ToDeduct = (a_Amount < Before) ? a_Amount : Before;
+			Updated.m_ItemCount = static_cast<char>(Before - ToDeduct);
+			if (Updated.m_ItemCount <= 0)
+			{
+				Updated.Empty();
+			}
+			m_Area->SetSlot(m_SlotNum, *m_Player, Updated);
+			const int32_t After = GetCount();
+			return (Before > After) ? (Before - After) : 0;
+		}
+
+		void SetForAdapter(const cItem & a_NewItem)
+		{
+			m_Area->SetSlot(m_SlotNum, *m_Player, a_NewItem);
+		}
+
+		template <typename SrcSlotT>
+		int32_t ReceiveFrom(SrcSlotT & a_Src, int32_t a_Amount)
+		{
+			if (IsReadOnly() || (a_Amount <= 0) || a_Src.IsEmpty() || !CanAcceptFrom(a_Src))
+			{
+				return 0;
+			}
+			const cItem SrcSnap(a_Src.GetLegacyReadOnly());
+			const int32_t Before = GetCount();
+			cItem NewSlot(SrcSnap.CopyOne());
+			NewSlot.m_ItemCount = static_cast<char>(Before + a_Amount);
+			m_Area->SetSlot(m_SlotNum, *m_Player, NewSlot);
+
+			// Read back actual written count so restricted slot setters never cause silent item loss:
+			const int32_t After = GetCount();
+			const int32_t ActualAdded = (After > Before) ? (After - Before) : 0;
+			if (ActualAdded <= 0)
+			{
+				return 0;
+			}
+			ItemLedger::cScopedTransaction Tx("cSlotAreaSlot::ReceiveFrom", true);
+			const ItemLedger::ItemKey Key{ SrcSnap.m_ItemType, SrcSnap.m_ItemDamage };
+			ItemLedger::RecordTransferDelta(Key, ActualAdded);
+			const int32_t ActualRemoved = a_Src.DeductForAdapter(ActualAdded);
+			ItemLedger::RecordTransferDelta(Key, -ActualRemoved);
+			return ActualAdded;
+		}
+
+		template <typename OtherSlotT>
+		bool SwapWith(OtherSlotT & a_Other)
+		{
+			if (IsReadOnly() || a_Other.IsReadOnly())
+			{
+				return false;
+			}
+			const cItem MySnap(GetLegacyReadOnly());
+			const cItem OtherSnap(a_Other.GetLegacyReadOnly());
+			ItemLedger::cScopedTransaction Tx("cSlotAreaSlot::SwapWith", true);
+			if (!MySnap.IsEmpty())
+			{
+				ItemLedger::RecordTransferDelta({ MySnap.m_ItemType, MySnap.m_ItemDamage }, -MySnap.m_ItemCount);
+			}
+			if (!OtherSnap.IsEmpty())
+			{
+				ItemLedger::RecordTransferDelta({ OtherSnap.m_ItemType, OtherSnap.m_ItemDamage }, -OtherSnap.m_ItemCount);
+			}
+			a_Other.SetForAdapter(MySnap);
+			SetForAdapter(OtherSnap);
+			const cItem MyAfter(GetLegacyReadOnly());
+			const cItem OtherAfter(a_Other.GetLegacyReadOnly());
+			if (!MyAfter.IsEmpty())
+			{
+				ItemLedger::RecordTransferDelta({ MyAfter.m_ItemType, MyAfter.m_ItemDamage }, MyAfter.m_ItemCount);
+			}
+			if (!OtherAfter.IsEmpty())
+			{
+				ItemLedger::RecordTransferDelta({ OtherAfter.m_ItemType, OtherAfter.m_ItemDamage }, OtherAfter.m_ItemCount);
+			}
+			return true;
+		}
+
+	private:
+		cSlotArea * m_Area;
+		int m_SlotNum;
+		cPlayer * m_Player;
+	};
+}  // namespace ItemSlotAdapters

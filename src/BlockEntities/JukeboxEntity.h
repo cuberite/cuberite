@@ -46,6 +46,7 @@ public:  // tolua_export
 	// cBlockEntity overrides:
 	virtual void Destroy(void) override;
 	virtual cItems ConvertToPickups() const override;
+	virtual bool HasStoredItemsToDrop(void) const override { return true; }
 	virtual void CopyFrom(const cBlockEntity & a_Src) override;
 	virtual bool UsedBy(cPlayer * a_Player) override;
 	virtual void SendTo(cClientHandle &) override {}

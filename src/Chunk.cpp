@@ -981,15 +981,18 @@ cItems cChunk::PickupsFromBlock(Vector3i a_RelPos, const cEntity * a_Digger, con
 	cItems Pickups;
 	const auto BlockEntity = GetBlockEntityRel(a_RelPos);
 
-	if ((a_Tool == nullptr) || a_Tool->GetHandler().CanHarvestBlock(BlockType))
+	const bool CanHarvest = ((a_Tool == nullptr) || a_Tool->GetHandler().CanHarvestBlock(BlockType));
+	if (CanHarvest)
 	{
 		Pickups = cBlockHandler::For(BlockType).ConvertToPickups(BlockMeta, a_Tool);
+	}
 
-		if (BlockEntity != nullptr)
-		{
-			auto BlockEntityPickups = BlockEntity->ConvertToPickups();
-			Pickups.insert(Pickups.end(), std::make_move_iterator(BlockEntityPickups.begin()), std::make_move_iterator(BlockEntityPickups.end()));
-		}
+	// Stored container contents (chests, furnaces, hoppers, dispensers, brewing stands, jukeboxes, flower pots)
+	// MUST always drop on break even when broken bare-handed; block-item BEs (banners, heads, tables) stay gated on CanHarvest:
+	if ((BlockEntity != nullptr) && (CanHarvest || BlockEntity->HasStoredItemsToDrop()))
+	{
+		auto BlockEntityPickups = BlockEntity->DrainToPickups();
+		Pickups.insert(Pickups.end(), std::make_move_iterator(BlockEntityPickups.begin()), std::make_move_iterator(BlockEntityPickups.end()));
 	}
 
 	// TODO: this should be in cWorld::DropBlockAsPickups. When it's here we can't check the return value and cancel spawning:

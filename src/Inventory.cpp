@@ -193,7 +193,9 @@ int cInventory::RemoveItem(const cItem & a_ItemStack)
 
 	if (RemovedItems < a_ItemStack.m_ItemCount)
 	{
-		RemovedItems += m_HotbarSlots.RemoveItem(a_ItemStack);
+		cItem Temp(a_ItemStack);
+		Temp.m_ItemCount -= RemovedItems;
+		RemovedItems += m_HotbarSlots.RemoveItem(Temp);
 	}
 
 	if (RemovedItems < a_ItemStack.m_ItemCount)
@@ -553,6 +555,7 @@ void cInventory::CopyToItems(cItems & a_Items)
 	m_ArmorSlots.CopyToItems(a_Items);
 	m_InventorySlots.CopyToItems(a_Items);
 	m_HotbarSlots.CopyToItems(a_Items);
+	m_ShieldSlots.CopyToItems(a_Items);
 }
 
 

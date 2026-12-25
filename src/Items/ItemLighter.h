@@ -36,23 +36,22 @@ public:
 			return false;
 		}
 
-		if (!a_Player->IsGameModeCreative())
-		{
-			if (m_ItemType == E_ITEM_FLINT_AND_STEEL)
-			{
-				a_Player->UseEquippedItem();
-			}
-			else  // Fire charge.
-			{
-				a_Player->GetInventory().RemoveOneEquippedItem();
-			}
-		}
-
 		// Activate TNT if we clicked on it while not crouched:
 		if ((a_World->GetBlock(a_ClickedBlockPos) == E_BLOCK_TNT) && !a_Player->IsCrouched())
 		{
 			a_World->DigBlock(a_ClickedBlockPos, a_Player);
 			a_World->SpawnPrimedTNT(Vector3d(a_ClickedBlockPos) + Vector3d(0.5, 0.5, 0.5));  // 80 ticks to boom
+			if (!a_Player->IsGameModeCreative())
+			{
+				if (m_ItemType == E_ITEM_FLINT_AND_STEEL)
+				{
+					a_Player->UseEquippedItem();
+				}
+				else
+				{
+					a_Player->GetInventory().RemoveOneEquippedItem();
+				}
+			}
 			return false;
 		}
 
@@ -62,10 +61,24 @@ public:
 			return false;
 		}
 
-		// Light a fire next to / on top of the block if air:
+		// Light a fire next to or on top of the block if air, consuming durability or fire charge only on success:
 		if (a_World->GetBlock(FirePos) == E_BLOCK_AIR)
 		{
-			a_World->PlaceBlock(FirePos, E_BLOCK_FIRE, 0);
+			if (!a_Player->PlaceBlock(FirePos, E_BLOCK_FIRE, 0))
+			{
+				return false;
+			}
+			if (!a_Player->IsGameModeCreative())
+			{
+				if (m_ItemType == E_ITEM_FLINT_AND_STEEL)
+				{
+					a_Player->UseEquippedItem();
+				}
+				else
+				{
+					a_Player->GetInventory().RemoveOneEquippedItem();
+				}
+			}
 
 			// The client plays flint and steel sounds, only need to handle fire charges:
 			if (m_ItemType == E_ITEM_FIRE_CHARGE)

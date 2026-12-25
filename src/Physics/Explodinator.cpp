@@ -288,6 +288,17 @@ namespace Explodinator
 		auto & Random = GetRandomProvider();
 		const auto Absolute = cChunkDef::RelativeToAbsolute(a_Position, a_Chunk.GetPos());
 
+		// Atomically drain any stored container block entity contents before replacing the block with air,
+		// so explosions drop chest, furnace, hopper, dispenser, and brewing stand contents instead of silently destroying them:
+		if (const auto BlockEntity = a_Chunk.GetBlockEntityRel(a_Position); (BlockEntity != nullptr) && BlockEntity->HasStoredItemsToDrop())
+		{
+			auto StoredPickups = BlockEntity->DrainToPickups();
+			if (!StoredPickups.empty())
+			{
+				World.SpawnItemPickups(StoredPickups, Absolute);
+			}
+		}
+
 		if (DestroyedBlock == E_BLOCK_TNT)  // If the block is TNT we should set it off
 		{
 			// Random fuse between 10 to 30 game ticks.

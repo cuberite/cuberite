@@ -156,12 +156,6 @@ public:
 			return false;
 		}
 
-		// Give back an empty bucket if the gamemode is not creative:
-		if (!a_Player->IsGameModeCreative())
-		{
-			a_Player->ReplaceOneEquippedItemTossRest(cItem(E_ITEM_BUCKET));
-		}
-
 		// Wash away anything that was there prior to placing:
 		if (cFluidSimulator::CanWashAway(CurrentBlockType))
 		{
@@ -174,8 +168,19 @@ public:
 			a_PluginInterface.CallHookPlayerBrokenBlock(*a_Player, BlockPos, EntryFace, CurrentBlockType, CurrentBlockMeta);
 		}
 
-		// Place the actual fluid block:
-		return a_Player->PlaceBlock(BlockPos, a_FluidBlock, 0);
+		// Place the actual fluid block BEFORE consuming fluid from the bucket:
+		if (!a_Player->PlaceBlock(BlockPos, a_FluidBlock, 0))
+		{
+			return false;
+		}
+
+		// Give back an empty bucket if the gamemode is not creative:
+		if (!a_Player->IsGameModeCreative())
+		{
+			a_Player->ReplaceOneEquippedItemTossRest(cItem(E_ITEM_BUCKET));
+		}
+
+		return true;
 	}
 
 

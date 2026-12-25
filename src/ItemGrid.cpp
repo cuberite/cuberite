@@ -24,6 +24,22 @@ cItemGrid::cItemGrid(int a_Width, int a_Height):
 
 
 
+cItemGrid::~cItemGrid(void)
+{
+	// Grids destroyed on chunk unload, disconnect, or shutdown are serialized beforehand:
+	if (m_Slots.IsStorageAllocated())
+	{
+		for (int i = 0; i < m_Slots.size(); i++)
+		{
+			m_Slots[i].ClearAfterLegacyTransfer();
+		}
+	}
+}
+
+
+
+
+
 bool cItemGrid::IsValidSlotNum(int a_SlotNum) const
 {
 	return ((a_SlotNum >= 0) && (a_SlotNum < m_Slots.size()));
@@ -82,9 +98,26 @@ void cItemGrid::GetSlotCoords(int a_SlotNum, int & a_X, int & a_Y) const
 
 void cItemGrid::CopyFrom(const cItemGrid & a_Src)
 {
+	if (m_Slots.IsStorageAllocated())
+	{
+		for (int i = 0; i < m_Slots.size(); i++)
+		{
+			m_Slots[i].ClearAfterLegacyTransfer();
+		}
+	}
 	m_Width = a_Src.m_Width;
 	m_Height = a_Src.m_Height;
-	m_Slots = a_Src.m_Slots;
+	m_Slots = cLazyArray<cOwnedItem>(a_Src.m_Slots.size());
+	if (a_Src.m_Slots.IsStorageAllocated())
+	{
+		for (int i = 0; i < a_Src.m_Slots.size(); i++)
+		{
+			if (!a_Src.m_Slots.GetAt(i).IsEmpty())
+			{
+				m_Slots[i] = cOwnedItem::AdoptFromLegacyCopy(a_Src.m_Slots.GetAt(i).GetLegacyReadOnly());
+			}
+		}
+	}
 
 	// The listeners are not copied
 }
@@ -111,7 +144,7 @@ const cItem & cItemGrid::GetSlot(int a_SlotNum) const
 		);
 		a_SlotNum = 0;
 	}
-	return m_Slots.GetAt(a_SlotNum);
+	return m_Slots.GetAt(a_SlotNum).GetLegacyReadOnly();
 }
 
 
@@ -148,7 +181,11 @@ void cItemGrid::SetSlot(int a_SlotNum, const cItem & a_Item)
 
 	if (!a_Item.IsEmpty() || m_Slots.IsStorageAllocated())
 	{
-		m_Slots[a_SlotNum] = a_Item;
+		m_Slots[a_SlotNum].ClearAfterLegacyTransfer();
+		if (!a_Item.IsEmpty())
+		{
+			m_Slots[a_SlotNum] = cOwnedItem::AdoptFromLegacyCopy(a_Item);
+		}
 	}
 	TriggerListeners(a_SlotNum);
 }
@@ -192,7 +229,7 @@ void cItemGrid::EmptySlot(int a_SlotNum)
 	}
 
 	// Empty and notify
-	m_Slots[a_SlotNum].Empty();
+	m_Slots[a_SlotNum].ClearAfterLegacyTransfer();
 	TriggerListeners(a_SlotNum);
 }
 
@@ -234,7 +271,7 @@ void cItemGrid::Clear(void)
 
 	for (int i = 0; i < m_Slots.size(); i++)
 	{
-		m_Slots[i].Empty();
+		m_Slots[i].ClearAfterLegacyTransfer();
 		TriggerListeners(i);
 	}
 }
@@ -254,8 +291,9 @@ int cItemGrid::HowManyCanFit(const cItem & a_ItemStack, bool a_AllowNewStacks)
 		return a_AllowNewStacks ? std::min(NumLeft, m_Slots.size() * MaxStack) : 0;
 	}
 
-	for (const auto & Slot : m_Slots)
+	for (const auto & OwnedSlot : m_Slots)
 	{
+		const cItem & Slot = OwnedSlot.GetLegacyReadOnly();
 		if (Slot.IsEmpty())
 		{
 			if (a_AllowNewStacks)
@@ -272,7 +310,7 @@ int cItemGrid::HowManyCanFit(const cItem & a_ItemStack, bool a_AllowNewStacks)
 			// All items fit
 			return a_ItemStack.m_ItemCount;
 		}
-	}  // for Slot - m_Slots[]
+	}  // for OwnedSlot - m_Slots[]
 	return a_ItemStack.m_ItemCount - NumLeft;
 }
 
@@ -290,20 +328,19 @@ char cItemGrid::AddItemToSlot(const cItem & a_ItemStack, int a_Slot, int a_Num, 
 		return 0;
 	}
 
-	char PrevCount = 0;
-	if (m_Slots[a_Slot].IsEmpty())
+	const int32_t PrevCount = m_Slots[a_Slot].GetCount();
+	const int32_t NewCount = std::min(a_MaxStack, static_cast<int>(PrevCount) + a_Num);
+	const int32_t Added = (NewCount > PrevCount) ? (NewCount - PrevCount) : 0;
+	if (Added > 0)
 	{
-		m_Slots[a_Slot] = a_ItemStack;
-		PrevCount = 0;
+		cItem Temp(a_ItemStack.CopyOne());
+		Temp.m_ItemCount = static_cast<char>(Added);
+		cOwnedItem Incoming = cOwnedItem::AdoptFromLegacy(Temp);
+		(void)ItemTransferKernels::TransferMove(Incoming, m_Slots[a_Slot], Added);
+		Incoming.ClearAfterLegacyTransfer();
 	}
-	else
-	{
-		PrevCount = m_Slots[a_Slot].m_ItemCount;
-	}
-	m_Slots[a_Slot].m_ItemCount = static_cast<char>(std::min(a_MaxStack, PrevCount + a_Num));
-	char toReturn = m_Slots[a_Slot].m_ItemCount - PrevCount;
 	TriggerListeners(a_Slot);
-	return toReturn;
+	return static_cast<char>(Added);
 }
 
 
@@ -333,7 +370,7 @@ char cItemGrid::AddItem(cItem & a_ItemStack, bool a_AllowNewStacks, int a_Priori
 		(a_PrioritySlot != -1) &&
 		(
 			m_Slots[a_PrioritySlot].IsEmpty() ||
-			m_Slots[a_PrioritySlot].IsEqual(a_ItemStack)
+			m_Slots[a_PrioritySlot].GetLegacyReadOnly().IsEqual(a_ItemStack)
 		)
 	)
 	{
@@ -343,7 +380,7 @@ char cItemGrid::AddItem(cItem & a_ItemStack, bool a_AllowNewStacks, int a_Priori
 	// Scan existing stacks:
 	for (int i = 0; i < m_Slots.size(); i++)
 	{
-		if (m_Slots[i].IsEqual(a_ItemStack))
+		if (m_Slots[i].GetLegacyReadOnly().IsEqual(a_ItemStack))
 		{
 			NumLeft -= AddItemToSlot(a_ItemStack, i, NumLeft, MaxStack);
 		}
@@ -418,17 +455,10 @@ char cItemGrid::RemoveItem(const cItem & a_ItemStack)
 			break;
 		}
 
-		if (m_Slots[i].IsEqual(a_ItemStack))
+		if (m_Slots[i].GetLegacyReadOnly().IsEqual(a_ItemStack))
 		{
-			char NumToRemove = std::min<char>(NumLeft, m_Slots[i].m_ItemCount);
-			NumLeft -= NumToRemove;
-			m_Slots[i].m_ItemCount -= NumToRemove;
-
-			if (m_Slots[i].m_ItemCount <= 0)
-			{
-				m_Slots[i].Empty();
-			}
-
+			const int32_t Removed = m_Slots[i].DeductForAdapter(static_cast<int32_t>(NumLeft));
+			NumLeft = static_cast<char>(static_cast<int32_t>(NumLeft) - Removed);
 			TriggerListeners(i);
 		}
 	}
@@ -449,12 +479,13 @@ cItem * cItemGrid::FindItem(const cItem & a_RecipeItem)
 
 	for (int i = 0; i < m_Slots.size(); i++)
 	{
-		// Items are equal if none is greater the other
+		// Items are equal if none is greater than the other
 		auto compare = cItem::sItemCompare{};
-		if (!compare(a_RecipeItem, m_Slots[i]) &&
-			!compare(m_Slots[i], a_RecipeItem))
+		const cItem & Slot = m_Slots[i].GetLegacyReadOnly();
+		if (!compare(a_RecipeItem, Slot) &&
+			!compare(Slot, a_RecipeItem))
 		{
-			return &m_Slots[i];
+			return &(m_Slots[i].UnsafeLegacyMutableAccess());
 		}
 	}
 
@@ -481,23 +512,31 @@ char cItemGrid::ChangeSlotCount(int a_SlotNum, char a_AddToCount)
 		return 0;
 	}
 
-	if (m_Slots[a_SlotNum].m_ItemCount <= -a_AddToCount)
+	if (a_AddToCount < 0)
 	{
-		// Trying to remove more items than there already are, make the item empty
-		m_Slots[a_SlotNum].Empty();
+		(void)m_Slots[a_SlotNum].DeductForAdapter(static_cast<int32_t>(-a_AddToCount));
 		TriggerListeners(a_SlotNum);
-		return 0;
+		return static_cast<char>(m_Slots[a_SlotNum].GetCount());
 	}
 
-	m_Slots[a_SlotNum].m_ItemCount += a_AddToCount;
-
-	if (m_Slots[a_SlotNum].m_ItemCount > m_Slots[a_SlotNum].GetMaxStackSize())
+	if (a_AddToCount > 0)
 	{
-		m_Slots[a_SlotNum].m_ItemCount = m_Slots[a_SlotNum].GetMaxStackSize();
+		const int32_t Cur = m_Slots[a_SlotNum].GetCount();
+		const int32_t Max = m_Slots[a_SlotNum].GetMaxStack();
+		const int32_t Space = (Max > Cur) ? (Max - Cur) : 0;
+		const int32_t ToAdd = (static_cast<int32_t>(a_AddToCount) < Space) ? static_cast<int32_t>(a_AddToCount) : Space;
+		if (ToAdd > 0)
+		{
+			cItem Temp(m_Slots[a_SlotNum].GetLegacyReadOnly().CopyOne());
+			Temp.m_ItemCount = static_cast<char>(ToAdd);
+			cOwnedItem Incoming = cOwnedItem::AdoptFromLegacy(Temp);
+			(void)ItemTransferKernels::TransferMove(Incoming, m_Slots[a_SlotNum], ToAdd);
+			Incoming.ClearAfterLegacyTransfer();
+		}
 	}
 
 	TriggerListeners(a_SlotNum);
-	return m_Slots[a_SlotNum].m_ItemCount;
+	return static_cast<char>(m_Slots[a_SlotNum].GetCount());
 }
 
 
@@ -529,22 +568,14 @@ cItem cItemGrid::RemoveOneItem(int a_SlotNum)
 		return cItem();
 	}
 
-	// Make a copy of the item in slot, set count to 1 and remove one from the slot
-	cItem res = m_Slots[a_SlotNum];
-	res.m_ItemCount = 1;
-	m_Slots[a_SlotNum].m_ItemCount -= 1;
-
-	// Emptying the slot correctly if appropriate
-	if (m_Slots[a_SlotNum].m_ItemCount == 0)
-	{
-		m_Slots[a_SlotNum].Empty();
-	}
+	// Conserving linear split of 1 item out of the owned slot:
+	cOwnedItem One = m_Slots[a_SlotNum].Split(1);
 
 	// Notify everyone of the change
 	TriggerListeners(a_SlotNum);
 
 	// Return the stored one item
-	return res;
+	return cOwnedItem::ReleaseToLegacy(std::move(One));
 }
 
 
@@ -568,11 +599,11 @@ int cItemGrid::HowManyItems(const cItem & a_Item)
 	}
 
 	int res = 0;
-	for (auto & Slot : m_Slots)
+	for (auto & OwnedSlot : m_Slots)
 	{
-		if (Slot.IsEqual(a_Item))
+		if (OwnedSlot.GetLegacyReadOnly().IsEqual(a_Item))
 		{
-			res += Slot.m_ItemCount;
+			res += OwnedSlot.GetCount();
 		}
 	}
 	return res;
@@ -707,13 +738,13 @@ void cItemGrid::CopyToItems(cItems & a_Items) const
 		return;  // Nothing to copy
 	}
 
-	for (const auto & Slot : m_Slots)
+	for (const auto & OwnedSlot : m_Slots)
 	{
-		if (!Slot.IsEmpty())
+		if (!OwnedSlot.IsEmpty())
 		{
-			a_Items.push_back(Slot);
+			a_Items.push_back(OwnedSlot.GetLegacyReadOnly());
 		}
-	}  // for Slot - m_Slots[]
+	}  // for OwnedSlot - m_Slots[]
 }
 
 
@@ -811,6 +842,193 @@ void cItemGrid::AddListener(cListener & a_Listener)
 	cCSLock Lock(m_CSListeners);
 	ASSERT(!m_IsInTriggerListeners);  // Must not call this while in TriggerListeners()
 	m_Listeners.push_back(&a_Listener);
+}
+
+
+
+
+
+cItemView cItemGrid::GetSlotView(int a_SlotNum) const
+{
+	if (!IsValidSlotNum(a_SlotNum))
+	{
+		return cItemView();
+	}
+	return m_Slots.GetAt(a_SlotNum).View();
+}
+
+
+
+
+
+cItemView cItemGrid::GetSlotView(int a_X, int a_Y) const
+{
+	return GetSlotView(GetSlotNum(a_X, a_Y));
+}
+
+
+
+
+
+int cItemGrid::TransferSlotTo(int a_SrcSlotNum, cItemGrid & a_DstGrid, int a_DstSlotNum, int a_MaxMove)
+{
+	if (!IsValidSlotNum(a_SrcSlotNum) || !a_DstGrid.IsValidSlotNum(a_DstSlotNum) || (a_MaxMove <= 0))
+	{
+		return 0;
+	}
+	if ((this == &a_DstGrid) && (a_SrcSlotNum == a_DstSlotNum))
+	{
+		return 0;
+	}
+	if (!m_Slots.IsStorageAllocated() || m_Slots.GetAt(a_SrcSlotNum).IsEmpty())
+	{
+		return 0;
+	}
+	const int32_t Moved = ItemTransferKernels::TransferMove(m_Slots[a_SrcSlotNum], a_DstGrid.m_Slots[a_DstSlotNum], a_MaxMove);
+	if (Moved > 0)
+	{
+		TriggerListeners(a_SrcSlotNum);
+		a_DstGrid.TriggerListeners(a_DstSlotNum);
+	}
+	return Moved;
+}
+
+
+
+
+
+bool cItemGrid::SwapSlots(int a_SlotNum, cItemGrid & a_OtherGrid, int a_OtherSlotNum)
+{
+	if (!IsValidSlotNum(a_SlotNum) || !a_OtherGrid.IsValidSlotNum(a_OtherSlotNum))
+	{
+		return false;
+	}
+	if ((this == &a_OtherGrid) && (a_SlotNum == a_OtherSlotNum))
+	{
+		return false;
+	}
+	const bool Swapped = ItemTransferKernels::TransferSwap(m_Slots[a_SlotNum], a_OtherGrid.m_Slots[a_OtherSlotNum]);
+	if (Swapped)
+	{
+		TriggerListeners(a_SlotNum);
+		a_OtherGrid.TriggerListeners(a_OtherSlotNum);
+	}
+	return Swapped;
+}
+
+
+
+
+
+bool cItemGrid::MintSlot(int a_SlotNum, const cItem & a_Blueprint, const AString & a_Reason)
+{
+	if (!IsValidSlotNum(a_SlotNum) || a_Blueprint.IsEmpty() || !m_Slots.GetAt(a_SlotNum).IsEmpty())
+	{
+		return false;
+	}
+	m_Slots[a_SlotNum] = cOwnedItem::Mint(a_Blueprint, a_Reason.c_str());
+	TriggerListeners(a_SlotNum);
+	return true;
+}
+
+
+
+
+
+int cItemGrid::BurnSlot(int a_SlotNum, const AString & a_Reason)
+{
+	if (!IsValidSlotNum(a_SlotNum) || !m_Slots.IsStorageAllocated() || m_Slots.GetAt(a_SlotNum).IsEmpty())
+	{
+		return 0;
+	}
+	const int Count = m_Slots[a_SlotNum].GetCount();
+	cOwnedItem::Burn(m_Slots[a_SlotNum].Take(), a_Reason.c_str());
+	TriggerListeners(a_SlotNum);
+	return Count;
+}
+
+
+
+
+
+cOwnedItem & cItemGrid::GetOwnedSlot(int a_SlotNum)
+{
+	if (!IsValidSlotNum(a_SlotNum))
+	{
+		LOGWARNING("%s: Invalid slot number %d out of %d slots", __FUNCTION__, a_SlotNum, m_Slots.size());
+		a_SlotNum = 0;
+	}
+	return m_Slots[a_SlotNum];
+}
+
+
+
+
+
+const cOwnedItem & cItemGrid::GetOwnedSlot(int a_SlotNum) const
+{
+	if (!IsValidSlotNum(a_SlotNum))
+	{
+		LOGWARNING("%s: Invalid slot number %d out of %d slots", __FUNCTION__, a_SlotNum, m_Slots.size());
+		a_SlotNum = 0;
+	}
+	return m_Slots.GetAt(a_SlotNum);
+}
+
+
+
+
+
+cOwnedItem cItemGrid::TakeOwnedSlot(int a_SlotNum)
+{
+	if (!IsValidSlotNum(a_SlotNum) || !m_Slots.IsStorageAllocated())
+	{
+		return cOwnedItem();
+	}
+	if (m_Slots.GetAt(a_SlotNum).IsEmpty())
+	{
+		return cOwnedItem();
+	}
+	cOwnedItem Taken = m_Slots[a_SlotNum].Take();
+	TriggerListeners(a_SlotNum);
+	return Taken;
+}
+
+
+
+
+
+cOwnedItem cItemGrid::PutOwnedSlot(int a_SlotNum, cOwnedItem && a_Item)
+{
+	if (!IsValidSlotNum(a_SlotNum) || a_Item.IsEmpty())
+	{
+		return std::move(a_Item);
+	}
+	const int32_t Moved = ItemTransferKernels::TransferMove(a_Item, m_Slots[a_SlotNum], a_Item.GetCount());
+	if (Moved > 0)
+	{
+		TriggerListeners(a_SlotNum);
+	}
+	return std::move(a_Item);
+}
+
+
+
+
+
+void cItemGrid::DrainToOwnedItems(cOwnedItems & a_Out)
+{
+	if (!m_Slots.IsStorageAllocated())
+	{
+		return;
+	}
+	for (int i = 0; i < m_Slots.size(); i++)
+	{
+		if (!m_Slots.GetAt(i).IsEmpty())
+		{
+			a_Out.Push(TakeOwnedSlot(i));
+		}
+	}
 }
 
 

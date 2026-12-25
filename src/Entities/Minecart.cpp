@@ -1407,7 +1407,15 @@ cMinecartWithChest::cMinecartWithChest(Vector3d a_Pos):
 
 void cMinecartWithChest::GetDrops(cItems & a_Drops, cEntity * a_Killer)
 {
-	m_Contents.CopyToItems(a_Drops);
+	cOwnedItems Owned;
+	m_Contents.DrainToOwnedItems(Owned);
+	Owned.DrainToLegacy(a_Drops);
+	// Immediately close any open chest-minecart window so players cannot withdraw items after drops spawn:
+	const auto Window = GetWindow();
+	if (Window != nullptr)
+	{
+		Window->OwnerDestroyed();
+	}
 	a_Drops.emplace_back(E_ITEM_CHEST_MINECART);
 }
 

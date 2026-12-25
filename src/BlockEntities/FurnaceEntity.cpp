@@ -231,7 +231,21 @@ void cFurnaceEntity::BurnNewFuel(void)
 	SetIsCooking(true);
 	if (m_Contents.GetSlot(fsFuel).m_ItemType == E_ITEM_LAVA_BUCKET)
 	{
-		m_Contents.SetSlot(fsFuel, cItem(E_ITEM_BUCKET));
+		// Preserve any extra stacked lava buckets rather than overwriting the entire stack with 1 empty bucket:
+		if (m_Contents.GetSlot(fsFuel).m_ItemCount > 1)
+		{
+			m_Contents.ChangeSlotCount(fsFuel, -1);
+			if (m_World != nullptr)
+			{
+				cItems BucketDrop;
+				BucketDrop.emplace_back(E_ITEM_BUCKET, 1);
+				m_World->SpawnItemPickups(BucketDrop, Vector3d(m_Pos) + Vector3d(0.5, 0.5, 0.5));
+			}
+		}
+		else
+		{
+			m_Contents.SetSlot(fsFuel, cItem(E_ITEM_BUCKET));
+		}
 	}
 	else
 	{
@@ -360,6 +374,13 @@ bool cFurnaceEntity::CanCookInputToOutput(void) const
 		return false;
 	}
 
+	const cItem & InputSlot = m_Contents.GetSlot(fsInput);
+	if (InputSlot.IsEmpty() || (InputSlot.m_ItemCount < m_CurrentRecipe->In->m_ItemCount))
+	{
+		// Not enough input items for the recipe
+		return false;
+	}
+
 	const cItem & Slot = m_Contents.GetSlot(fsOutput);
 	if (Slot.IsEmpty())
 	{
@@ -373,9 +394,9 @@ bool cFurnaceEntity::CanCookInputToOutput(void) const
 		return false;
 	}
 
-	if (Slot.IsFullStack())
+	if ((static_cast<int>(Slot.m_ItemCount) + static_cast<int>(m_CurrentRecipe->Out->m_ItemCount)) > static_cast<int>(Slot.GetMaxStackSize()))
 	{
-		// Cannot add any more items to the output slot
+		// Output stack does not have enough room for the full recipe output
 		return false;
 	}
 

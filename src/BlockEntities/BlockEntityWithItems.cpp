@@ -37,6 +37,24 @@ cItems cBlockEntityWithItems::ConvertToPickups() const
 
 
 
+cItems cBlockEntityWithItems::DrainToPickups(void)
+{
+	cOwnedItems Owned;
+	m_Contents.DrainToOwnedItems(Owned);
+	cItems Pickups;
+	Owned.DrainToLegacy(Pickups);
+	const auto Window = GetWindow();
+	if (Window != nullptr)
+	{
+		Window->OwnerDestroyed();
+	}
+	return Pickups;
+}
+
+
+
+
+
 void cBlockEntityWithItems::CopyFrom(const cBlockEntity & a_Src)
 {
 	Super::CopyFrom(a_Src);

@@ -12,9 +12,18 @@
 
 cItemFrame::cItemFrame(eBlockFace a_BlockFace, Vector3d a_Pos):
 	Super(etItemFrame, a_BlockFace, a_Pos),
-	m_Item(E_BLOCK_AIR),
 	m_ItemRotation(0)
 {
+}
+
+
+
+
+
+cItemFrame::~cItemFrame(void)
+{
+	// Chunk unload or world shutdown serializes live item frames beforehand:
+	m_Item.ClearAfterLegacyTransfer();
 }
 
 
@@ -38,12 +47,14 @@ bool cItemFrame::DoTakeDamage(TakeDamageInfo & a_TDI)
 		// The direction the pickup travels to simulate a pop-out effect.
 		const auto FlyOutSpeed = AddFaceDirection(Vector3i(), ProtocolFaceToBlockFace(m_Facing)) * 2;
 
-		// Spawn the frame's held item:
-		GetWorld()->SpawnItemPickup(SpawnPosition, m_Item, FlyOutSpeed);
+		// Atomically move the frame's held item out into a world pickup:
+		GetWorld()->SpawnItemPickup(SpawnPosition, cOwnedItem::ReleaseToLegacy(std::move(m_Item)), FlyOutSpeed);
+	}
+	else
+	{
+		cOwnedItem::Burn(std::move(m_Item), "cItemFrame::CreativePunch");
 	}
 
-	// In any case we have a held item and were hit by a player, so clear it:
-	m_Item.Empty();
 	m_ItemRotation = 0;
 	a_TDI.FinalDamage = 0;
 	SetInvulnerableTicks(0);
@@ -59,7 +70,7 @@ void cItemFrame::GetDrops(cItems & a_Items, cEntity * a_Killer)
 {
 	if (!m_Item.IsEmpty())
 	{
-		a_Items.push_back(m_Item);
+		a_Items.push_back(cOwnedItem::ReleaseToLegacy(std::move(m_Item)));
 	}
 
 	a_Items.emplace_back(E_ITEM_ITEM_FRAME);
@@ -84,9 +95,9 @@ void cItemFrame::OnRightClicked(cPlayer & a_Player)
 	}
 	else if (!a_Player.GetEquippedItem().IsEmpty())
 	{
-		// Item empty, and player held item not empty - add this item to self
-		m_Item = a_Player.GetEquippedItem();
-		m_Item.m_ItemCount = 1;
+		// Item empty, and player held item not empty - add 1 item to self:
+		cItem One(a_Player.GetEquippedItem().CopyOne());
+		m_Item = cOwnedItem::AdoptFromLegacy(One);
 
 		if (!a_Player.IsGameModeCreative())
 		{
@@ -108,9 +119,10 @@ void cItemFrame::SpawnOn(cClientHandle & a_ClientHandle)
 	a_ClientHandle.SendSpawnEntity(*this);
 	a_ClientHandle.SendEntityMetadata(*this);
 
-	if (m_Item.m_ItemType == E_ITEM_MAP)
+	const cItem & HeldItem = m_Item.GetLegacyReadOnly();
+	if (HeldItem.m_ItemType == E_ITEM_MAP)
 	{
-		cMap * Map = GetWorld()->GetMapManager().GetMapData(static_cast<unsigned>(m_Item.m_ItemDamage));
+		cMap * Map = GetWorld()->GetMapManager().GetMapData(static_cast<unsigned>(HeldItem.m_ItemDamage));
 		if (Map != nullptr)
 		{
 			a_ClientHandle.SendMapData(*Map, 0, 0);

@@ -447,10 +447,27 @@ public:
 	equipped item is enchanted. */
 	void UseItem(int a_SlotNumber, short a_Damage = 1);
 
-	/** In UI windows, get the item that the player is dragging */
-	cItem & GetDraggingItem(void) {return m_DraggingItem; }  // tolua_export
+	/** In UI windows, get the item that the player is dragging (legacy plugin compatibility).
+	New C++ code must use GetOwnedDraggingItem() and new Lua plugins should use GetDraggingItemView()
+	or TransferDraggingToGrid(). */
+	cItem &       GetDraggingItem(void)       { return m_DraggingItem.UnsafeLegacyMutableAccess(); }  // tolua_export
+	const cItem & GetDraggingItem(void) const { return m_DraggingItem.GetLegacyReadOnly(); }
 
-	/** In UI windows, set the item that the player is dragging */
+	/** Direct C++ move-only access to the player's dragging cursor for verified TCB transfers. */
+	cOwnedItem &       GetOwnedDraggingItem(void)       { return m_DraggingItem; }
+	const cOwnedItem & GetOwnedDraggingItem(void) const { return m_DraggingItem; }
+
+	/** New conservation-safe plugin API: returns a strictly read-only view of the dragging cursor. */
+	cItemView GetDraggingItemView(void) const { return m_DraggingItem.View(); }  // tolua_export
+
+	/** New conservation-safe plugin API: atomically transfers up to a_MaxMove items from the dragging
+	cursor into a_DstGrid[a_DstSlotNum] using the ESBMC-verified TransferMove kernel. */
+	int TransferDraggingToGrid(cItemGrid & a_DstGrid, int a_DstSlotNum, int a_MaxMove = 64);  // tolua_export
+
+	/** New conservation-safe plugin API: explicitly burns all items in the dragging cursor. */
+	int BurnDraggingItem(const AString & a_Reason);  // tolua_export
+
+	/** In UI windows, set the item that the player is dragging (legacy plugin compatibility). */
 	void SetDraggingItem(const cItem & a_Item);  // tolua_export
 
 	// In UI windows, when inventory-painting:
@@ -674,8 +691,8 @@ private:
 
 	eGameMode m_GameMode;
 
-	/** The item being dragged by the cursor while in a UI window */
-	cItem m_DraggingItem;
+	/** The item being dragged by the cursor while in a UI window (move-only owned item). */
+	cOwnedItem m_DraggingItem;
 
 	std::shared_ptr<cClientHandle> m_ClientHandle;
 

@@ -63,6 +63,15 @@ cItems cBlockEntity::ConvertToPickups() const
 
 
 
+cItems cBlockEntity::DrainToPickups(void)
+{
+	return ConvertToPickups();
+}
+
+
+
+
+
 void cBlockEntity::CopyFrom(const cBlockEntity & a_Src)
 {
 	// Nothing to copy, but check that we're copying the right entity:

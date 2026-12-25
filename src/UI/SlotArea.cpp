@@ -110,86 +110,67 @@ void cSlotArea::Clicked(cPlayer & a_Player, int a_SlotNum, eClickAction a_ClickA
 		}
 	}
 
-	cItem Slot(*GetSlot(a_SlotNum, a_Player));
-	if (!Slot.IsSameType(a_ClickedItem))
+	if (IsSlotReadOnly(a_SlotNum))
+	{
+		m_ParentWindow.BroadcastWholeWindow();
+		return;
+	}
+
+	cOwnedItem & DragSlot = a_Player.GetOwnedDraggingItem();
+	if (!DragSlot.IsEmpty() && !CanAcceptItem(a_SlotNum, DragSlot.GetLegacyReadOnly()))
+	{
+		m_ParentWindow.BroadcastWholeWindow();
+		return;
+	}
+
+	const cItem * SlotPtr = GetSlot(a_SlotNum, a_Player);
+	if (SlotPtr == nullptr)
+	{
+		m_ParentWindow.BroadcastWholeWindow();
+		return;
+	}
+	if (!SlotPtr->IsSameType(a_ClickedItem))
 	{
 		LOGWARNING("*** Window lost sync at item %d in SlotArea with %d items ***", a_SlotNum, m_NumSlots);
-		LOGWARNING("My item:    %s", ItemToFullString(Slot).c_str());
+		LOGWARNING("My item:    %s", ItemToFullString(*SlotPtr).c_str());
 		LOGWARNING("Their item: %s", ItemToFullString(a_ClickedItem).c_str());
 		bAsync = true;
 	}
-	cItem & DraggingItem = a_Player.GetDraggingItem();
+
+	ItemSlotAdapters::cSlotAreaSlot TargetSlot(*this, a_SlotNum, a_Player);
 	switch (a_ClickAction)
 	{
 		case caRightClick:
 		{
-			if (DraggingItem.m_ItemType <= 0)  // Empty-handed?
+			if (DragSlot.IsEmpty())
 			{
-				DraggingItem = Slot.CopyOne();  // Obtain copy of slot to preserve lore, enchantments, etc.
-
-				DraggingItem.m_ItemCount = static_cast<char>(static_cast<float>(Slot.m_ItemCount) / 2.f + 0.5f);
-				Slot.m_ItemCount -= DraggingItem.m_ItemCount;
-
-				if (Slot.m_ItemCount <= 0)
-				{
-					Slot.Empty();
-				}
+				// Right-click empty-handed splits ceil(count / 2) into cursor via ESBMC-verified kernel:
+				(void)ItemTransferKernels::TransferRightClickHalf(TargetSlot, DragSlot);
 			}
-			else if ((Slot.m_ItemType <= 0) || DraggingItem.IsEqual(Slot))
+			else if (TargetSlot.IsEmpty() || TargetSlot.CanStackWith(DragSlot))
 			{
-				// Drop one item in slot
-				if ((DraggingItem.m_ItemCount > 0) && (Slot.m_ItemCount < Slot.GetMaxStackSize()))
-				{
-					char OldSlotCount = Slot.m_ItemCount;
-
-					Slot = DraggingItem.CopyOne();  // See above
-					OldSlotCount++;
-					Slot.m_ItemCount = OldSlotCount;
-
-					DraggingItem.m_ItemCount--;
-				}
-				if (DraggingItem.m_ItemCount <= 0)
-				{
-					DraggingItem.Empty();
-				}
+				// Drop one item into slot via ESBMC-verified TransferMove:
+				(void)ItemTransferKernels::TransferMove(DragSlot, TargetSlot, 1);
 			}
-			else if (!DraggingItem.IsEqual(Slot))
+			else
 			{
-				// Swap contents
-				cItem tmp(DraggingItem);
-				DraggingItem = Slot;
-				Slot = tmp;
+				// Swap incompatible items via ESBMC-verified TransferSwap:
+				(void)ItemTransferKernels::TransferSwap(DragSlot, TargetSlot);
 			}
 			break;
 		}
 
 		case caLeftClick:
 		{
-			// Left-clicked
-			if (!DraggingItem.IsEqual(Slot))
+			if (!DragSlot.IsEmpty() && TargetSlot.CanStackWith(DragSlot))
 			{
-				// Switch contents
-				cItem tmp(DraggingItem);
-				DraggingItem = Slot;
-				Slot = tmp;
+				// Stack same item via ESBMC-verified TransferMove:
+				(void)ItemTransferKernels::TransferMove(DragSlot, TargetSlot, DragSlot.GetCount());
 			}
 			else
 			{
-				// Same type, add items:
-				int FreeSlots = DraggingItem.GetMaxStackSize() - Slot.m_ItemCount;
-				if (FreeSlots < 0)
-				{
-					ASSERT(!"Bad item stack size - where did we get more items in a slot than allowed?");
-					FreeSlots = 0;
-				}
-				char Filling = static_cast<char>((FreeSlots > DraggingItem.m_ItemCount) ? DraggingItem.m_ItemCount : FreeSlots);
-
-				Slot.m_ItemCount += Filling;
-				DraggingItem.m_ItemCount -= Filling;
-				if (DraggingItem.m_ItemCount <= 0)
-				{
-					DraggingItem.Empty();
-				}
+				// Swap cursor and slot via ESBMC-verified TransferSwap:
+				(void)ItemTransferKernels::TransferSwap(DragSlot, TargetSlot);
 			}
 			break;
 		}
@@ -199,9 +180,8 @@ void cSlotArea::Clicked(cPlayer & a_Player, int a_SlotNum, eClickAction a_ClickA
 			m_ParentWindow.BroadcastWholeWindow();
 			return;
 		}
-	}  // switch (a_ClickAction
+	}  // switch (a_ClickAction)
 
-	SetSlot(a_SlotNum, a_Player, Slot);
 	if (bAsync)
 	{
 		m_ParentWindow.BroadcastWholeWindow();
@@ -310,23 +290,33 @@ void cSlotArea::DropClicked(cPlayer & a_Player, int a_SlotNum, bool a_DropStack)
 
 void cSlotArea::NumberClicked(cPlayer & a_Player, int a_SlotNum, eClickAction a_ClickAction)
 {
-	if ((a_ClickAction < caNumber1) || (a_ClickAction > caNumber9))
+	if ((a_ClickAction < caNumber1) || (a_ClickAction > caNumber9) || IsSlotReadOnly(a_SlotNum))
+	{
+		return;
+	}
+
+	const cItem * SlotPtr = GetSlot(a_SlotNum, a_Player);
+	if (SlotPtr == nullptr)
 	{
 		return;
 	}
 
 	int HotbarSlot = static_cast<int>(a_ClickAction - caNumber1);
-	cItem ItemInHotbar(a_Player.GetInventory().GetHotbarSlot(HotbarSlot));
-	cItem ItemInSlot(*GetSlot(a_SlotNum, a_Player));
+	ItemSlotAdapters::cItemGridSlot HotbarAdapter(a_Player.GetInventory().GetHotbarGrid(), HotbarSlot);
+	ItemSlotAdapters::cSlotAreaSlot TargetAdapter(*this, a_SlotNum, a_Player);
 
 	// The items are equal. Do nothing.
-	if (ItemInHotbar.IsEqual(ItemInSlot))
+	if (HotbarAdapter.GetLegacyReadOnly().IsEqual(*SlotPtr))
 	{
 		return;
 	}
 
-	a_Player.GetInventory().SetHotbarSlot(HotbarSlot, ItemInSlot);
-	SetSlot(a_SlotNum, a_Player, ItemInHotbar);
+	// Execute ESBMC-verified TransferNumberSwap (checks CanAcceptItem and ReadOnly):
+	const bool Accepts = CanAcceptItem(a_SlotNum, HotbarAdapter.GetLegacyReadOnly());
+	if (!ItemTransferKernels::TransferNumberSwap(HotbarAdapter, TargetAdapter, Accepts))
+	{
+		m_ParentWindow.BroadcastWholeWindow();
+	}
 }
 
 
@@ -353,36 +343,62 @@ void cSlotArea::OnPlayerRemoved(cPlayer & a_Player)
 
 void cSlotArea::DistributeStack(cItem & a_ItemStack, cPlayer & a_Player, bool a_ShouldApply, bool a_KeepEmptySlots, bool a_BackFill)
 {
+	if (a_ItemStack.IsEmpty() || (m_NumSlots <= 0))
+	{
+		return;
+	}
+
+	if (a_ShouldApply)
+	{
+		std::vector<ItemSlotAdapters::cSlotAreaSlot> Slots;
+		Slots.reserve(static_cast<size_t>(m_NumSlots));
+		for (int i = 0; i < m_NumSlots; i++)
+		{
+			const int SlotNum = a_BackFill ? (m_NumSlots - 1 - i) : i;
+			Slots.emplace_back(*this, SlotNum, a_Player);
+		}
+		ItemSlotAdapters::cItemRefSlot SrcSlot(a_ItemStack);
+		(void)ItemTransferKernels::TransferShiftClick(SrcSlot, Slots.data(), Slots.size(), true, !a_KeepEmptySlots);
+		return;
+	}
+
+	// Dry-run capacity calculation (a_ShouldApply == false):
 	for (int i = 0; i < m_NumSlots; i++)
 	{
-		int SlotNum = (a_BackFill) ? (m_NumSlots - 1 - i) : i;
+		const int SlotNum = a_BackFill ? (m_NumSlots - 1 - i) : i;
+		if (IsSlotReadOnly(SlotNum) || !CanAcceptItem(SlotNum, a_ItemStack))
+		{
+			continue;
+		}
 
 		const cItem * Slot = GetSlot(SlotNum, a_Player);
+		if (Slot == nullptr)
+		{
+			continue;
+		}
 		if (!Slot->IsEqual(a_ItemStack) && (!Slot->IsEmpty() || a_KeepEmptySlots))
 		{
-			// Different items
 			continue;
 		}
-		char NumFit = Slot->GetMaxStackSize() - Slot->m_ItemCount;
+		const int ExistingCount = Slot->IsEmpty() ? 0 : static_cast<int>(Slot->m_ItemCount);
+		const int MaxStack = Slot->IsEmpty() ? static_cast<int>(a_ItemStack.GetMaxStackSize()) : static_cast<int>(Slot->GetMaxStackSize());
+		const int NumFit = ItemTransferKernels::ComputePaintPlacement(
+			ExistingCount,
+			static_cast<int>(a_ItemStack.m_ItemCount),
+			MaxStack,
+			false
+		);
 		if (NumFit <= 0)
 		{
-			// Full stack already
 			continue;
 		}
-		NumFit = std::min(NumFit, a_ItemStack.m_ItemCount);
-
-		if (a_ShouldApply)
-		{
-			cItem NewSlot(a_ItemStack);
-			NewSlot.m_ItemCount = Slot->m_ItemCount + NumFit;
-			SetSlot(SlotNum, a_Player, NewSlot);
-		}
-		a_ItemStack.m_ItemCount -= NumFit;
+		a_ItemStack.m_ItemCount = static_cast<char>(static_cast<int>(a_ItemStack.m_ItemCount) - NumFit);
 		if (a_ItemStack.IsEmpty())
 		{
+			a_ItemStack.Empty();
 			return;
 		}
-	}  // for i - Slots
+	}
 }
 
 
@@ -391,31 +407,20 @@ void cSlotArea::DistributeStack(cItem & a_ItemStack, cPlayer & a_Player, bool a_
 
 bool cSlotArea::CollectItemsToHand(cItem & a_Dragging, cPlayer & a_Player, bool a_CollectFullStacks)
 {
-	int NumSlots = GetNumSlots();
+	const int NumSlots = GetNumSlots();
+	if (a_Dragging.IsEmpty() || (NumSlots <= 0))
+	{
+		return false;
+	}
+
+	std::vector<ItemSlotAdapters::cSlotAreaSlot> Slots;
+	Slots.reserve(static_cast<size_t>(NumSlots));
 	for (int i = 0; i < NumSlots; i++)
 	{
-		const cItem & SlotItem = *GetSlot(i, a_Player);
-		if (!SlotItem.IsEqual(a_Dragging))
-		{
-			continue;
-		}
-		const int Space = static_cast<int>(a_Dragging.GetMaxStackSize()) - static_cast<int>(a_Dragging.m_ItemCount);
-		if (Space <= 0)
-		{
-			return true;
-		}
-		const char ToMove = static_cast<char>(std::min(Space, static_cast<int>(SlotItem.m_ItemCount)));
-		a_Dragging.m_ItemCount += ToMove;
-		cItem NewSlot(SlotItem);
-		NewSlot.m_ItemCount -= ToMove;
-		SetSlot(i, a_Player, NewSlot);
-		if (!NewSlot.IsEmpty())
-		{
-			// There are leftovers in the slot, so a_Dragging must be full
-			return true;
-		}
-	}  // for i - Slots[]
-	// a_Dragging may be full if there were exactly the number of items needed to fill it
+		Slots.emplace_back(*this, i, a_Player);
+	}
+	ItemSlotAdapters::cItemRefSlot DragSlot(a_Dragging);
+	(void)ItemTransferKernels::TransferDoubleClick(DragSlot, Slots.data(), Slots.size(), a_CollectFullStacks);
 	return a_Dragging.IsFullStack();
 }
 
@@ -844,7 +849,8 @@ void cSlotAreaCrafting::LoadRecipe(cPlayer & a_Player, UInt32 a_RecipeId)
 				}
 			}
 		}
-		if ((pos < 1) || (pos >= m_NumSlots))
+		const cItem * TargetSlot = GetSlot(pos, a_Player);
+		if ((pos < 1) || (pos >= m_NumSlots) || (TargetSlot == nullptr) || !TargetSlot->IsEmpty())
 		{
 			ClearCraftingGrid(a_Player);
 			break;
@@ -862,11 +868,17 @@ void cSlotAreaCrafting::ClearCraftingGrid(cPlayer & a_Player)
 {
 	for (int pos = 1; pos <= m_GridSize * m_GridSize; pos++)
 	{
-		auto Item = GetSlot(pos, a_Player);
-		if (Item->m_ItemCount > 0)
+		const cItem * ItemPtr = GetSlot(pos, a_Player);
+		if ((ItemPtr != nullptr) && (ItemPtr->m_ItemCount > 0))
 		{
-			a_Player.GetInventory().AddItem(*Item);
+			cItem Remaining(*ItemPtr);
+			const char Added = a_Player.GetInventory().AddItem(Remaining);
 			SetSlot(pos, a_Player, cItem());
+			if (Added < Remaining.m_ItemCount)
+			{
+				Remaining.m_ItemCount = static_cast<char>(Remaining.m_ItemCount - Added);
+				a_Player.TossPickup(Remaining);
+			}
 		}
 	}
 }
@@ -1005,11 +1017,24 @@ void cSlotAreaAnvil::ShiftClicked(cPlayer & a_Player, int a_SlotNum, const cItem
 		return;
 	}
 
-	// Make a copy of the slot, distribute it among the other areas, then update the slot to contain the leftover:
-	cItem Slot(*GetSlot(a_SlotNum, a_Player));
+	// Dry-run distribute first so we NEVER move partial anvil results without consuming inputs and XP via OnTakeResult():
+	const cItem * SlotPtr = GetSlot(a_SlotNum, a_Player);
+	if (SlotPtr == nullptr)
+	{
+		return;
+	}
+	cItem Slot(*SlotPtr);
 
 	if (Slot.IsEmpty() || !CanTakeResultItem(a_Player))
 	{
+		return;
+	}
+
+	cItem FitTest(Slot);
+	m_ParentWindow.DistributeStack(FitTest, a_SlotNum, a_Player, this, false);
+	if (!FitTest.IsEmpty())
+	{
+		m_ParentWindow.BroadcastWholeWindow();
 		return;
 	}
 
@@ -1662,27 +1687,57 @@ void cSlotAreaEnchanting::Clicked(cPlayer & a_Player, int a_SlotNum, eClickActio
 
 
 
+bool cSlotAreaEnchanting::CanAcceptItem(int a_SlotNum, const cItem & a_Item) const
+{
+	if (a_Item.IsEmpty())
+	{
+		return true;
+	}
+	if (a_SlotNum == 1)
+	{
+		return ((a_Item.m_ItemType == E_ITEM_DYE) && (a_Item.m_ItemDamage == E_META_DYE_BLUE));
+	}
+	return (a_SlotNum == 0);
+}
+
+
+
+
+
 void cSlotAreaEnchanting::DistributeStack(cItem & a_ItemStack, cPlayer & a_Player, bool a_Apply, bool a_KeepEmptySlots, bool a_BackFill)
 {
 	if ((a_ItemStack.m_ItemType == E_ITEM_DYE) && (a_ItemStack.m_ItemDamage == E_META_DYE_BLUE))
 	{
-		// It's lapis, put it in the lapis spot.
+		// It's lapis, put it in the lapis spot only if empty or already holding lapis:
 		const cItem * Slot = GetSlot(1, a_Player);
-		char NumFit = Slot->GetMaxStackSize() - Slot->m_ItemCount;
+		if ((Slot == nullptr) || (!Slot->IsEmpty() && !Slot->IsEqual(a_ItemStack)))
+		{
+			return;
+		}
+		const int ExistingCount = Slot->IsEmpty() ? 0 : static_cast<int>(Slot->m_ItemCount);
+		const int NumFit = ItemTransferKernels::ComputePaintPlacement(
+			ExistingCount,
+			static_cast<int>(a_ItemStack.m_ItemCount),
+			static_cast<int>(a_ItemStack.GetMaxStackSize()),
+			false
+		);
 		if (NumFit <= 0)
 		{
 			// Full stack already
 			return;
 		}
-		NumFit = std::min(NumFit, a_ItemStack.m_ItemCount);
 
 		if (a_Apply)
 		{
 			cItem NewSlot(a_ItemStack);
-			NewSlot.m_ItemCount = Slot->m_ItemCount + NumFit;
+			NewSlot.m_ItemCount = static_cast<char>(ExistingCount + NumFit);
 			SetSlot(1, a_Player, NewSlot);
 		}
-		a_ItemStack.m_ItemCount -= NumFit;
+		a_ItemStack.m_ItemCount = static_cast<char>(static_cast<int>(a_ItemStack.m_ItemCount) - NumFit);
+		if (a_ItemStack.IsEmpty())
+		{
+			a_ItemStack.Empty();
+		}
 		// Return so we don't put overflow into the enchantment slot
 		return;
 	}
@@ -1739,19 +1794,36 @@ void cSlotAreaEnchanting::SetSlot(int a_SlotNum, cPlayer & a_Player, const cItem
 
 
 
+void cSlotAreaEnchanting::ClearEnchantmentOptions(void)
+{
+	for (size_t i = 0; i != m_EnchantedItemOptions.size(); i++)
+	{
+		m_EnchantedItemOptions[i].Clear();
+		m_ParentWindow.SetProperty(i, 0);
+		m_ParentWindow.SetProperty(4 + i, -1);
+		m_ParentWindow.SetProperty(7 + i, -1);
+	}
+}
+
+
+
+
+
+bool cSlotAreaEnchanting::HasEnchantedOption(size_t a_EnchantOption) const
+{
+	return (a_EnchantOption < m_EnchantedItemOptions.size()) && m_EnchantedItemOptions[a_EnchantOption].IsValid();
+}
+
+
+
+
+
 void cSlotAreaEnchanting::UpdateResult(cPlayer & a_Player)
 {
 	const cItem * SlotPtr = GetSlot(0, a_Player);
-	if ((SlotPtr == nullptr) || !cItem::IsEnchantable(SlotPtr->m_ItemType) || !SlotPtr->m_Enchantments.IsEmpty())
+	if ((SlotPtr == nullptr) || SlotPtr->IsEmpty() || !cItem::IsEnchantable(SlotPtr->m_ItemType) || !SlotPtr->m_Enchantments.IsEmpty())
 	{
-		// Clear stale cached options and client properties so switching or removing slot 0 cannot duplicate items:
-		for (size_t i = 0; i < m_EnchantedItemOptions.size(); ++i)
-		{
-			m_EnchantedItemOptions[i].Empty();
-			m_ParentWindow.SetProperty(i, 0);
-			m_ParentWindow.SetProperty(4 + i, -1);
-			m_ParentWindow.SetProperty(7 + i, -1);
-		}
+		ClearEnchantmentOptions();
 		return;
 	}
 	cItem Item = *SlotPtr;
@@ -1784,7 +1856,7 @@ void cSlotAreaEnchanting::UpdateResult(cPlayer & a_Player)
 		// Enchant based on the number of levels:
 		if (!EnchantedItem.EnchantByXPLevels(OptionLevels[i], Random) || EnchantedItem.m_Enchantments.IsEmpty())
 		{
-			m_EnchantedItemOptions[i].Empty();
+			m_EnchantedItemOptions[i].Clear();
 			m_ParentWindow.SetProperty(i, 0);
 			m_ParentWindow.SetProperty(4 + i, -1);
 			m_ParentWindow.SetProperty(7 + i, -1);
@@ -1808,8 +1880,10 @@ void cSlotAreaEnchanting::UpdateResult(cPlayer & a_Player)
 		// Send the level for the first enchantment on our item:
 		m_ParentWindow.SetProperty(7 + i, EnchantmentLevel);
 
-		// Store the item we've enchanted as an option to be retrieved later:
-		m_EnchantedItemOptions[i] = std::move(EnchantedItem);
+		// Store only the non-depositable enchantment preview (never a full item stack):
+		m_EnchantedItemOptions[i].m_ResultItemType = EnchantedItem.m_ItemType;
+		m_EnchantedItemOptions[i].m_Enchantments = std::move(EnchantedItem.m_Enchantments);
+		m_EnchantedItemOptions[i].m_IsValid = true;
 	}
 }
 
@@ -1883,10 +1957,10 @@ unsigned cSlotAreaEnchanting::GetBookshelvesCount(cWorld & a_World)
 
 
 
-cItem cSlotAreaEnchanting::SelectEnchantedOption(size_t a_EnchantOption)
+cEnchantOptionPreview cSlotAreaEnchanting::GetEnchantedOptionPreview(size_t a_EnchantOption) const
 {
 	ASSERT(a_EnchantOption < m_EnchantedItemOptions.size());
-	return std::move(m_EnchantedItemOptions[a_EnchantOption]);
+	return m_EnchantedItemOptions[a_EnchantOption];
 }
 
 
@@ -1941,6 +2015,27 @@ cSlotAreaFurnace::cSlotAreaFurnace(cFurnaceEntity * a_Furnace, cWindow & a_Paren
 cSlotAreaFurnace::~cSlotAreaFurnace()
 {
 	m_Furnace->GetContents().RemoveListener(*this);
+}
+
+
+
+
+
+bool cSlotAreaFurnace::CanAcceptItem(int a_SlotNum, const cItem & a_Item) const
+{
+	if (a_SlotNum == 2)
+	{
+		return false;
+	}
+	if (a_Item.IsEmpty())
+	{
+		return true;
+	}
+	if (a_SlotNum == 1)
+	{
+		return cRoot::Get()->GetFurnaceRecipe()->IsFuel(a_Item);
+	}
+	return (a_SlotNum == 0);
 }
 
 
@@ -2954,5 +3049,23 @@ void cSlotAreaHorse::DistributeStack(cItem & a_ItemStack, cPlayer & a_Player, bo
 			m_Horse.SetHorseSaddle(a_ItemStack.CopyOne());
 		}
 		--a_ItemStack.m_ItemCount;
+	}
+}
+
+
+
+
+
+bool cSlotAreaHorse::CanAcceptItem(int a_SlotNum, const cItem & a_Item) const
+{
+	if (a_Item.IsEmpty())
+	{
+		return true;
+	}
+	switch (a_SlotNum)
+	{
+		case SaddleSlot: return (a_Item.m_ItemType == E_ITEM_SADDLE);
+		case ArmorSlot:  return ItemCategory::IsHorseArmor(a_Item.m_ItemType);
+		default:         return false;
 	}
 }

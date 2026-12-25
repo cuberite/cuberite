@@ -2,6 +2,7 @@
 #include "Globals.h"  // NOTE: MSVC stupidness requires this to be the same across all modules
 
 #include "Player.h"
+#include "../ItemSlotAdapters.h"
 #include "../Mobs/Wolf.h"
 #include "../Mobs/Horse.h"
 #include "../BoundingBox.h"
@@ -161,6 +162,8 @@ cPlayer::~cPlayer(void)
 	m_Stats.Custom[CustomStatistic::LeaveGame]++;
 
 	SaveToDisk();
+
+	m_DraggingItem.ClearAfterLegacyTransfer();
 
 	delete m_InventoryWindow;
 
@@ -877,6 +880,9 @@ void cPlayer::KilledBy(TakeDamageInfo & a_TDI)
 	// that the player is attached to the entity / object
 	Detach();
 
+	// Close any open window BEFORE clearing inventory so cursor and temporary crafting or enchanting items drop:
+	CloseWindow(false);
+
 	// Puke out all the items
 	cItems Pickups;
 	m_Inventory.CopyToItems(Pickups);
@@ -1336,6 +1342,12 @@ void cPlayer::SetGameMode(eGameMode a_GameMode)
 		return;
 	}
 
+	if (a_GameMode == gmSpectator)
+	{
+		// Close open windows and toss cursor and temporary items BEFORE switching to spectator wipes m_DraggingItem:
+		CloseWindow(false);
+	}
+
 	m_GameMode = a_GameMode;
 	UpdateCapabilities();
 
@@ -1351,7 +1363,7 @@ void cPlayer::SetGameMode(eGameMode a_GameMode)
 	}
 
 	m_ClientHandle->SendGameMode(a_GameMode);
-	m_ClientHandle->SendInventorySlot(-1, -1, m_DraggingItem);
+	m_ClientHandle->SendInventorySlot(-1, -1, m_DraggingItem.GetLegacyReadOnly());
 	m_World->BroadcastPlayerListUpdateGameMode(*this);
 	m_World->BroadcastEntityMetadata(*this);
 }
@@ -1369,7 +1381,7 @@ void cPlayer::UpdateCapabilities()
 	}
 	else if (IsGameModeSpectator())
 	{
-		m_DraggingItem.Empty();  // Clear the current dragging item of spectators.
+		cOwnedItem::Burn(m_DraggingItem.Take(), "cPlayer::SpectatorMode");
 		m_IsFlightCapable = true;
 		m_IsFlying = true;  // Spectators are always in flight mode.
 		m_IsVisible = false;  // Spectators are invisible.
@@ -1729,9 +1741,48 @@ void cPlayer::SetDraggingItem(const cItem & a_Item)
 {
 	if (GetWindow() != nullptr)
 	{
-		m_DraggingItem = a_Item;
-		GetClientHandle()->SendInventorySlot(-1, -1, m_DraggingItem);
+		m_DraggingItem.ClearAfterLegacyTransfer();
+		m_DraggingItem = cOwnedItem::AdoptFromLegacyCopy(a_Item);
+		GetClientHandle()->SendInventorySlot(-1, -1, m_DraggingItem.GetLegacyReadOnly());
 	}
+}
+
+
+
+
+
+int cPlayer::TransferDraggingToGrid(cItemGrid & a_DstGrid, int a_DstSlotNum, int a_MaxMove)
+{
+	if (m_DraggingItem.IsEmpty() || !a_DstGrid.IsValidSlotNum(a_DstSlotNum) || (a_MaxMove <= 0))
+	{
+		return 0;
+	}
+	ItemSlotAdapters::cItemGridSlot DstSlot(a_DstGrid, a_DstSlotNum);
+	const int32_t Moved = ItemTransferKernels::TransferMove(m_DraggingItem, DstSlot, a_MaxMove);
+	if ((Moved > 0) && (GetClientHandle() != nullptr))
+	{
+		GetClientHandle()->SendInventorySlot(-1, -1, m_DraggingItem.GetLegacyReadOnly());
+	}
+	return Moved;
+}
+
+
+
+
+
+int cPlayer::BurnDraggingItem(const AString & a_Reason)
+{
+	if (m_DraggingItem.IsEmpty())
+	{
+		return 0;
+	}
+	const int Count = m_DraggingItem.GetCount();
+	cOwnedItem::Burn(m_DraggingItem.Take(), a_Reason.c_str());
+	if (GetClientHandle() != nullptr)
+	{
+		GetClientHandle()->SendInventorySlot(-1, -1, m_DraggingItem.GetLegacyReadOnly());
+	}
+	return Count;
 }
 
 
@@ -1740,6 +1791,10 @@ void cPlayer::SetDraggingItem(const cItem & a_Item)
 
 void cPlayer::TossEquippedItem(char a_Amount)
 {
+	if ((a_Amount <= 0) || IsGameModeSpectator())
+	{
+		return;
+	}
 	cItems Drops;
 	cItem DroppedItem(GetInventory().GetEquippedItem());
 	if (!DroppedItem.IsEmpty())
@@ -1784,21 +1839,17 @@ void cPlayer::ReplaceOneEquippedItemTossRest(const cItem & a_Item)
 
 void cPlayer::TossHeldItem(char a_Amount)
 {
-	cItems Drops;
-	cItem & Item = GetDraggingItem();
-	if (!Item.IsEmpty())
+	if ((a_Amount <= 0) || IsGameModeSpectator())
 	{
-		char OriginalItemAmount = Item.m_ItemCount;
-		Item.m_ItemCount = std::min(OriginalItemAmount, a_Amount);
-		Drops.push_back(Item);
-
-		if (OriginalItemAmount > a_Amount)
+		return;
+	}
+	cItems Drops;
+	if (!m_DraggingItem.IsEmpty())
+	{
+		cOwnedItem Tossed = m_DraggingItem.Split(static_cast<int32_t>(a_Amount));
+		if (!Tossed.IsEmpty())
 		{
-			Item.m_ItemCount = OriginalItemAmount - a_Amount;
-		}
-		else
-		{
-			Item.Empty();
+			Drops.push_back(cOwnedItem::ReleaseToLegacy(std::move(Tossed)));
 		}
 	}
 

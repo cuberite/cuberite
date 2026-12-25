@@ -51,6 +51,15 @@ public:
 	Returns nullptr for unknown block types. */
 	static OwnedBlockEntity CreateByBlockType(BLOCKTYPE a_BlockType, NIBBLETYPE a_BlockMeta, Vector3i a_Pos, cWorld * a_World = nullptr);
 
+	/** Returns true if this block entity holds player-stored items (chests, furnaces, hoppers,
+	dispensers, brewing stands, jukeboxes, flower pots) whose contents must ALWAYS drop on break
+	or explosion even when the block itself cannot be harvested by hand. */
+	virtual bool HasStoredItemsToDrop(void) const { return false; }
+
+	/** Atomically moves all stored items out of this block entity for pickup spawning, clears
+	internal storage, and closes any open UI windows so items can never be duplicated or silently lost. */
+	virtual cItems DrainToPickups(void);
+
 	/** Called when this block entity's associated block is destroyed.
 	It is guaranteed that this function is called before OnRemoveFromWorld. */
 	virtual void Destroy();
