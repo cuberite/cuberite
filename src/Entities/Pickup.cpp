@@ -134,6 +134,16 @@ cPickup::~cPickup(void)
 
 
 
+void cPickup::BurnPayload(const AString & a_Reason)
+{
+	m_bCollected = true;
+	cOwnedItem::Burn(std::move(m_Item), a_Reason.c_str());
+}
+
+
+
+
+
 int cPickup::TransferToGrid(cItemGrid & a_DstGrid, int a_DstSlotNum)
 {
 	if (m_bCollected || !IsTicking() || m_Item.IsEmpty() || !a_DstGrid.IsValidSlotNum(a_DstSlotNum))

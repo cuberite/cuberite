@@ -87,11 +87,7 @@ public:  // tolua_export
 	}
 
 	/** Explicitly burns any remaining item payload (fire, lava, cactus, lifetime despawn, or plugin sink). */
-	void BurnPayload(const AString & a_Reason)  // tolua_export
-	{
-		m_bCollected = true;
-		cOwnedItem::Burn(std::move(m_Item), a_Reason.c_str());
-	}
+	void BurnPayload(const AString & a_Reason);  // tolua_export
 
 	/** Returns true if created by player (i.e. vomiting), used for determining picking-up delay time */
 	bool IsPlayerCreated(void) const { return m_bIsPlayerCreated; }  // tolua_export
