@@ -46,13 +46,13 @@ public:
 	/** Parses the specified data into a public key representation.
 	The key can be DER- or PEM-encoded.
 	Returns 0 on success, mbedTLS error code on failure. */
-	int ParsePublic(const void * a_Data, size_t a_NumBytes);
+	[[nodiscard]] int ParsePublic(const void * a_Data, size_t a_NumBytes);
 
 	/** Parses the specified data into a private key representation.
 	If a_Password is empty, no password is assumed.
 	The key can be DER- or PEM-encoded.
 	Returns 0 on success, mbedTLS error code on failure. */
-	int ParsePrivate(const void * a_Data, size_t a_NumBytes, const AString & a_Password);
+	[[nodiscard]] int ParsePrivate(const void * a_Data, size_t a_NumBytes, const AString & a_Password);
 
 	/** Returns true if the contained key is valid. */
 	bool IsValid(void) const;

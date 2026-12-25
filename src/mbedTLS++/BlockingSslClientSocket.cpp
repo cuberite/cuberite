@@ -281,8 +281,9 @@ int cBlockingSslClientSocket::ReceiveEncrypted(unsigned char * a_Buffer, size_t 
 	cCSLock Lock(m_CSIncomingData);
 	while (m_IsConnected && m_IncomingData.empty())
 	{
-		cCSUnlock Unlock(Lock);
+		Lock.Unlock();
 		m_Event.Wait();
+		Lock.Lock();
 	}
 
 	// If we got disconnected, report an error after processing all data:

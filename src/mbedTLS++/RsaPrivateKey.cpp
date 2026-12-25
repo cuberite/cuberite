@@ -111,7 +111,6 @@ int cRsaPrivateKey::Decrypt(const ContiguousByteBufferView a_EncryptedData, Byte
 	if (a_EncryptedData.size() < KeyLength)
 	{
 		LOGD("%s: Invalid a_EncryptedLength: got %zu, exp at least %zu", __FUNCTION__, a_EncryptedData.size(), KeyLength);
-		ASSERT(!"Invalid a_DecryptedMaxLength!");
 		return -1;
 	}
 	if (a_DecryptedMaxLength < KeyLength)

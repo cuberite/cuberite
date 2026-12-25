@@ -243,6 +243,18 @@ add_test(
 
 
 
+# Copy lua51.dll next to each generator test executable on Windows (lualib is built as a DLL into Server/):
+if (WIN32)
+	foreach(GEN_TEST_TARGET BasicGeneratorTest LoadablePieces PieceRotation PieceGeneratorBFSTree)
+		add_custom_command(
+			TARGET ${GEN_TEST_TARGET} POST_BUILD
+			COMMAND ${CMAKE_COMMAND} -E copy_if_different
+				"$<TARGET_FILE:lualib>"
+				"$<TARGET_FILE_DIR:${GEN_TEST_TARGET}>"
+		)
+	endforeach()
+endif()
+
 # Put the projects into solution folders (MSVC):
 set_target_properties(
 	BasicGeneratorTest
