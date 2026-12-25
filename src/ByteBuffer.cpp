@@ -7,6 +7,7 @@
 
 #include "ByteBuffer.h"
 #include "Endianness.h"
+#include "FormalKernels.h"
 #include "UUID.h"
 #include "OSSupport/IsThread.h"
 
@@ -28,44 +29,6 @@ namespace VarInt
 	constexpr std::size_t MOVE_BITS  = 7;
 	constexpr std::size_t BYTE_COUNT = 5;        // A 32-bit integer can be encoded by at most 5 bytes
 	constexpr std::size_t BYTE_COUNT_LONG = 10;  // A 64-bit integer can be encoded by at most 10 bytes
-}
-
-
-
-
-
-namespace Position
-{
-	// If the bit indicated in the mask is 0, the the matching offset is applied.
-	constexpr int BIT_MASK_IS_NEGATIVE_XZ = 0x02000000;
-	constexpr int BIT_MASK_IS_NEGATIVE_Y  = 0x0800;
-
-	constexpr int NEGATIVE_OFFSET_XZ = 0x04000000;
-	constexpr int NEGATIVE_OFFSET_Y  = 0x01000;
-
-	// Bit masks when reading the requested bits
-	constexpr UInt32 BIT_MASK_XZ = 0x03ffffff;  // 26 bits
-	constexpr UInt32 BIT_MASK_Y  = 0x0fff;      // 12 bits
-}
-
-
-
-
-
-namespace XYZPosition
-{
-	constexpr std::size_t BIT_COUNT_X = 38;
-	constexpr std::size_t BIT_COUNT_Y = 26;
-}
-
-
-
-
-
-namespace XZYPosition
-{
-	constexpr std::size_t BIT_COUNT_X = 38;
-	constexpr std::size_t BIT_COUNT_Z = 12;
 }
 
 
@@ -567,15 +530,11 @@ bool cByteBuffer::ReadXYZPosition64(int & a_BlockX, int & a_BlockY, int & a_Bloc
 		return false;
 	}
 
-	// Convert the 64 received bits into 3 coords:
-	UInt32 BlockXRaw = (Value >> XYZPosition::BIT_COUNT_X) & Position::BIT_MASK_XZ;
-	UInt32 BlockYRaw = (Value >> XYZPosition::BIT_COUNT_Y) & Position::BIT_MASK_Y;
-	UInt32 BlockZRaw = (Value                              & Position::BIT_MASK_XZ);
-
-	// If the highest bit in the number's range is set, convert the number into negative:
-	a_BlockX = ((BlockXRaw & Position::BIT_MASK_IS_NEGATIVE_XZ) == 0) ? static_cast<int>(BlockXRaw) : -(Position::NEGATIVE_OFFSET_XZ - static_cast<int>(BlockXRaw));
-	a_BlockY = ((BlockYRaw & Position::BIT_MASK_IS_NEGATIVE_Y)  == 0) ? static_cast<int>(BlockYRaw) : -(Position::NEGATIVE_OFFSET_Y  - static_cast<int>(BlockYRaw));
-	a_BlockZ = ((BlockZRaw & Position::BIT_MASK_IS_NEGATIVE_XZ) == 0) ? static_cast<int>(BlockZRaw) : -(Position::NEGATIVE_OFFSET_XZ - static_cast<int>(BlockZRaw));
+	Int32 X = 0, Y = 0, Z = 0;
+	FormalKernels::UnpackPosition64_1_8(Value, X, Y, Z);
+	a_BlockX = X;
+	a_BlockY = Y;
+	a_BlockZ = Z;
 	return true;
 }
 
@@ -601,15 +560,11 @@ bool cByteBuffer::ReadXZYPosition64(int & a_BlockX, int & a_BlockY, int & a_Bloc
 		return false;
 	}
 
-	// Convert the 64 received bits into 3 coords:
-	UInt32 BlockXRaw = (Value >> XZYPosition::BIT_COUNT_X) & Position::BIT_MASK_XZ;
-	UInt32 BlockZRaw = (Value >> XZYPosition::BIT_COUNT_Z) & Position::BIT_MASK_XZ;
-	UInt32 BlockYRaw = (Value                              & Position::BIT_MASK_Y);
-
-	// If the highest bit in the number's range is set, convert the number into negative:
-	a_BlockX = ((BlockXRaw & Position::BIT_MASK_IS_NEGATIVE_XZ) == 0) ? static_cast<int>(BlockXRaw) : (static_cast<int>(BlockXRaw) - Position::NEGATIVE_OFFSET_XZ);
-	a_BlockY = ((BlockYRaw & Position::BIT_MASK_IS_NEGATIVE_Y)  == 0) ? static_cast<int>(BlockYRaw) : (static_cast<int>(BlockYRaw) - Position::NEGATIVE_OFFSET_Y);
-	a_BlockZ = ((BlockZRaw & Position::BIT_MASK_IS_NEGATIVE_XZ) == 0) ? static_cast<int>(BlockZRaw) : (static_cast<int>(BlockZRaw) - Position::NEGATIVE_OFFSET_XZ);
+	Int32 X = 0, Y = 0, Z = 0;
+	FormalKernels::UnpackPosition64_1_14(Value, X, Y, Z);
+	a_BlockX = X;
+	a_BlockY = Y;
+	a_BlockZ = Z;
 	return true;
 }
 
@@ -862,11 +817,7 @@ bool cByteBuffer::WriteXYZPosition64(Int32 a_BlockX, Int32 a_BlockY, Int32 a_Blo
 {
 	CHECK_THREAD
 	CheckValid();
-	return WriteBEUInt64(
-		((static_cast<UInt64>(a_BlockX) & Position::BIT_MASK_XZ) << XYZPosition::BIT_COUNT_X) |
-		((static_cast<UInt64>(a_BlockY) & Position::BIT_MASK_Y)  << XYZPosition::BIT_COUNT_Y) |
-		(static_cast<UInt64>(a_BlockZ)  & Position::BIT_MASK_XZ)
-	);
+	return WriteBEUInt64(FormalKernels::PackPosition64_1_8(a_BlockX, a_BlockY, a_BlockZ));
 }
 
 
@@ -877,11 +828,7 @@ bool cByteBuffer::WriteXZYPosition64(Int32 a_BlockX, Int32 a_BlockY, Int32 a_Blo
 {
 	CHECK_THREAD
 	CheckValid();
-	return WriteBEUInt64(
-		((static_cast<UInt64>(a_BlockX) & Position::BIT_MASK_XZ) << XZYPosition::BIT_COUNT_X) |
-		((static_cast<UInt64>(a_BlockZ) & Position::BIT_MASK_XZ) << XZYPosition::BIT_COUNT_Z) |
-		(static_cast<UInt64>(a_BlockY)  & Position::BIT_MASK_Y)
-	);
+	return WriteBEUInt64(FormalKernels::PackPosition64_1_14(a_BlockX, a_BlockY, a_BlockZ));
 }
 
 

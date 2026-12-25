@@ -16,6 +16,7 @@
 #include "BlockEntities/BlockEntity.h"
 #include "Item.h"
 #include "BlockInfo.h"
+#include "FormalKernels.h"
 
 
 
@@ -718,7 +719,6 @@ void cBlockArea::Expand(int a_SubMinX, int a_AddMaxX, int a_SubMinY, int a_AddMa
 	const Int64 NewX = static_cast<Int64>(m_Size.x) + a_SubMinX + a_AddMaxX;
 	const Int64 NewY = static_cast<Int64>(m_Size.y) + a_SubMinY + a_AddMaxY;
 	const Int64 NewZ = static_cast<Int64>(m_Size.z) + a_SubMinZ + a_AddMaxZ;
-	constexpr UInt64 MaxBlockCount = 64ULL * 1024ULL * 1024ULL;
 	if (
 		(NewX <= 0) || (NewY <= 0) || (NewZ <= 0) ||
 		(NewX > std::numeric_limits<int>::max()) ||
@@ -729,8 +729,8 @@ void cBlockArea::Expand(int a_SubMinX, int a_AddMaxX, int a_SubMinY, int a_AddMa
 		LOGWARNING("cBlockArea::Expand resulted in invalid dimensions, ignoring.");
 		return;
 	}
-	const UInt64 AreaXY = static_cast<UInt64>(NewX) * static_cast<UInt64>(NewY);
-	if ((AreaXY > MaxBlockCount) || (AreaXY * static_cast<UInt64>(NewZ) > MaxBlockCount))
+	size_t NewVolume = 0;
+	if (!FormalKernels::CheckBlockAreaDimensions(static_cast<int>(NewX), static_cast<int>(NewY), static_cast<int>(NewZ), NewVolume))
 	{
 		LOGWARNING("cBlockArea::Expand resulted in excessive volume, ignoring.");
 		return;
@@ -2125,18 +2125,11 @@ int cBlockArea::GetDataTypes(void) const
 bool cBlockArea::SetSize(int a_SizeX, int a_SizeY, int a_SizeZ, int a_DataTypes)
 {
 	ASSERT(IsValidDataTypeCombination(a_DataTypes));
-	if ((a_SizeX <= 0) || (a_SizeY <= 0) || (a_SizeZ <= 0))
+	size_t BlockCount = 0;
+	if (!FormalKernels::CheckBlockAreaDimensions(a_SizeX, a_SizeY, a_SizeZ, BlockCount))
 	{
 		return false;
 	}
-
-	constexpr UInt64 MaxBlockCount = 64ULL * 1024ULL * 1024ULL;
-	const UInt64 AreaXY = static_cast<UInt64>(a_SizeX) * static_cast<UInt64>(a_SizeY);
-	if ((AreaXY > MaxBlockCount) || (AreaXY * static_cast<UInt64>(a_SizeZ) > MaxBlockCount))
-	{
-		return false;
-	}
-	const size_t BlockCount = static_cast<size_t>(AreaXY * static_cast<UInt64>(a_SizeZ));
 
 	BLOCKARRAY NewBlocks;
 	NIBBLEARRAY NewMetas;

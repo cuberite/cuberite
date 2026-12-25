@@ -21,8 +21,8 @@ Implements the 1.8 protocol classes:
 #include "../StringCompression.h"
 #include "../CompositeChat.h"
 #include "../UUID.h"
-#include "../World.h"
 #include "../JsonUtils.h"
+#include "../FormalKernels.h"
 
 #include "../WorldStorage/FastNBT.h"
 #include "../WorldStorage/EnchantmentSerializer.h"
@@ -4000,19 +4000,13 @@ void cProtocol_1_8_0::AddReceivedData(cByteBuffer & a_Buffer, const ContiguousBy
 			}
 
 			NumBytesRead -= static_cast<UInt32>(a_Buffer.GetReadableSpace());  // How many bytes has the UncompressedSize taken up?
-			if (PacketLen <= NumBytesRead)
+			UInt32 PayloadLen = 0;
+			if (!FormalKernels::CheckCompressedPacketBounds(PacketLen, NumBytesRead, UncompressedSize, PayloadLen))
 			{
-				m_Client->Kick("Compression packet length invalid");
+				m_Client->Kick((PacketLen <= NumBytesRead) ? "Compression packet length invalid" : "Uncompressed packet size exceeds limit");
 				return;
 			}
-			PacketLen -= NumBytesRead;
-
-			static constexpr UInt32 MaxUncompressedPacketSize = 2 MiB;
-			if (UncompressedSize > MaxUncompressedPacketSize)
-			{
-				m_Client->Kick("Uncompressed packet size exceeds limit");
-				return;
-			}
+			PacketLen = PayloadLen;
 
 			if (UncompressedSize > 0)
 			{
