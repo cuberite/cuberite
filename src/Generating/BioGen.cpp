@@ -11,6 +11,16 @@
 #include "../LinearUpscale.h"
 
 
+namespace
+{
+	/** Adds a seed offset with well-defined two's-complement wraparound for arbitrary world seeds. */
+	inline int SeedOffset(int a_Seed, int a_Offset)
+	{
+		return static_cast<int>(static_cast<UInt32>(static_cast<UInt64>(static_cast<UInt32>(a_Seed)) + static_cast<UInt64>(static_cast<UInt32>(a_Offset))));
+	}
+}
+
+
 
 
 
@@ -155,8 +165,9 @@ cBioGenMulticache::cBioGenMulticache(std::unique_ptr<cBiomeGen> a_BioGenToCache,
 
 void cBioGenMulticache::GenBiomes(cChunkCoords a_ChunkCoords, cChunkDef::BiomeMap & a_BiomeMap)
 {
-	const size_t coefficient = 3;
-	const size_t cacheIdx = (static_cast<size_t>(a_ChunkCoords.m_ChunkX) + coefficient * static_cast<size_t>(a_ChunkCoords.m_ChunkZ)) % m_NumSubCaches;
+	const UInt64 coefficient = 3;
+	const UInt64 Hash = static_cast<UInt64>(static_cast<UInt32>(a_ChunkCoords.m_ChunkX)) + coefficient * static_cast<UInt64>(static_cast<UInt32>(a_ChunkCoords.m_ChunkZ));
+	const size_t cacheIdx = static_cast<size_t>(Hash % m_NumSubCaches);
 
 	m_Caches[cacheIdx]->GenBiomes(a_ChunkCoords, a_BiomeMap);
 }
@@ -316,7 +327,7 @@ void cBioGenVoronoi::GenBiomes(cChunkCoords a_ChunkCoords, cChunkDef::BiomeMap &
 void cBioGenVoronoi::InitializeBiomeGen(cIniFile & a_IniFile)
 {
 	Super::InitializeBiomeGen(a_IniFile);
-	int CellSize     = a_IniFile.GetValueSetI("Generator", "VoronoiCellSize", 128);
+	int CellSize     = std::max(a_IniFile.GetValueSetI("Generator", "VoronoiCellSize", 128), 1);
 	int JitterSize   = a_IniFile.GetValueSetI("Generator", "VoronoiJitterSize", CellSize);
 	int OddRowOffset = a_IniFile.GetValueSetI("Generator", "VoronoiOddRowOffset", 0);
 	m_Voronoi.SetCellSize(CellSize);
@@ -365,7 +376,7 @@ void cBioGenDistortedVoronoi::GenBiomes(cChunkCoords a_ChunkCoords, cChunkDef::B
 void cBioGenDistortedVoronoi::InitializeBiomeGen(cIniFile & a_IniFile)
 {
 	Super::InitializeBiomeGen(a_IniFile);
-	m_CellSize = a_IniFile.GetValueSetI("Generator", "DistortedVoronoiCellSize", 96);
+	m_CellSize = std::max(a_IniFile.GetValueSetI("Generator", "DistortedVoronoiCellSize", 96), 1);
 	m_Voronoi.SetCellSize(m_CellSize);
 	InitializeBiomes(a_IniFile.GetValueSet("Generator", "DistortedVoronoiBiomes", ""));
 }
@@ -395,12 +406,12 @@ void cBioGenDistortedVoronoi::Distort(int a_BlockX, int a_BlockZ, int & a_Distor
 // cBioGenMultiStepMap :
 
 cBioGenMultiStepMap::cBioGenMultiStepMap(int a_Seed) :
-	m_Noise1(a_Seed + 1000),
-	m_Noise2(a_Seed + 2000),
-	m_Noise3(a_Seed + 3000),
-	m_Noise4(a_Seed + 4000),
-	m_Noise5(a_Seed + 5000),
-	m_Noise6(a_Seed + 6000),
+	m_Noise1(SeedOffset(a_Seed, 1000)),
+	m_Noise2(SeedOffset(a_Seed, 2000)),
+	m_Noise3(SeedOffset(a_Seed, 3000)),
+	m_Noise4(SeedOffset(a_Seed, 4000)),
+	m_Noise5(SeedOffset(a_Seed, 5000)),
+	m_Noise6(SeedOffset(a_Seed, 6000)),
 	m_Seed(a_Seed),
 	m_OceanCellSize(384),
 	m_MushroomIslandSize(64),
@@ -416,11 +427,11 @@ cBioGenMultiStepMap::cBioGenMultiStepMap(int a_Seed) :
 
 void cBioGenMultiStepMap::InitializeBiomeGen(cIniFile & a_IniFile)
 {
-	m_OceanCellSize       =        a_IniFile.GetValueSetI("Generator", "MultiStepMapOceanCellSize",      m_OceanCellSize);
-	m_MushroomIslandSize  =        a_IniFile.GetValueSetI("Generator", "MultiStepMapMushroomIslandSize", m_MushroomIslandSize);
-	m_RiverCellSize       =        a_IniFile.GetValueSetI("Generator", "MultiStepMapRiverCellSize",      m_RiverCellSize);
-	m_RiverWidthThreshold =        a_IniFile.GetValueSetF("Generator", "MultiStepMapRiverWidth",         m_RiverWidthThreshold);
-	m_LandBiomesSize      = static_cast<float>(a_IniFile.GetValueSetI("Generator", "MultiStepMapLandBiomeSize",      static_cast<int>(m_LandBiomesSize)));
+	m_OceanCellSize       = std::max(a_IniFile.GetValueSetI("Generator", "MultiStepMapOceanCellSize",      m_OceanCellSize), 2);
+	m_MushroomIslandSize  = std::max(a_IniFile.GetValueSetI("Generator", "MultiStepMapMushroomIslandSize", m_MushroomIslandSize), 1);
+	m_RiverCellSize       = std::max(a_IniFile.GetValueSetI("Generator", "MultiStepMapRiverCellSize",      m_RiverCellSize), 1);
+	m_RiverWidthThreshold =          a_IniFile.GetValueSetF("Generator", "MultiStepMapRiverWidth",         m_RiverWidthThreshold);
+	m_LandBiomesSize      = static_cast<float>(std::max(a_IniFile.GetValueSetI("Generator", "MultiStepMapLandBiomeSize", static_cast<int>(m_LandBiomesSize)), 1));
 }
 
 
@@ -447,7 +458,7 @@ void cBioGenMultiStepMap::DecideOceanLandMushroom(cChunkCoords a_ChunkCoords, cC
 	int BaseX = cChunkDef::Width * a_ChunkCoords.m_ChunkX;
 	int DistortX[cChunkDef::Width + 1][cChunkDef::Width + 1];
 	int DistortZ[cChunkDef::Width + 1][cChunkDef::Width + 1];
-	int DistortSize = m_OceanCellSize / 2;
+	int DistortSize = std::max(m_OceanCellSize / 2, 1);
 	for (int x = 0; x <= 4; x++) for (int z = 0; z <= 4; z++)
 	{
 		Distort(BaseX + x * 4, BaseZ + z * 4, DistortX[4 * x][4 * z], DistortZ[4 * x][4 * z], DistortSize);
@@ -498,20 +509,25 @@ void cBioGenMultiStepMap::DecideOceanLandMushroom(cChunkCoords a_ChunkCoords, cC
 	}
 
 	// For each column find the nearest distorted cell and use its value as the biome:
-	int MushroomOceanThreshold = m_OceanCellSize * m_OceanCellSize * m_MushroomIslandSize / 1024;
-	int MushroomShoreThreshold = m_OceanCellSize * m_OceanCellSize * m_MushroomIslandSize / 2048;
+	// Use double for squared distances so extreme MultiStepMapOceanCellSize / MushroomIslandSize
+	// configs or extreme coordinates cannot overflow signed Int64:
+	const double OceanCellD = static_cast<double>(m_OceanCellSize);
+	const double MushroomOceanThreshold = std::floor((OceanCellD * OceanCellD * static_cast<double>(m_MushroomIslandSize)) / 1024.0);
+	const double MushroomShoreThreshold = std::floor((OceanCellD * OceanCellD * static_cast<double>(m_MushroomIslandSize)) / 2048.0);
 	for (int z = 0; z < cChunkDef::Width; z++)
 	{
 		for (int x = 0; x < cChunkDef::Width; x++)
 		{
 			int AbsoluteZ = DistortZ[x][z];
 			int AbsoluteX = DistortX[x][z];
-			int MinDist = m_OceanCellSize * m_OceanCellSize * 16;  // There has to be a cell closer than this
+			double MinDist = OceanCellD * OceanCellD * 16.0;  // There has to be a cell closer than this
 			EMCSBiome Biome = biPlains;
 			// Find the nearest cell seed:
 			for (int xs = 1; xs < 2 * NEIGHBORHOOD_SIZE; xs++) for (int zs = 1; zs < 2 * NEIGHBORHOOD_SIZE; zs++)
 			{
-				int Dist = (SeedX[xs][zs] - AbsoluteX) * (SeedX[xs][zs] - AbsoluteX) + (SeedZ[xs][zs] - AbsoluteZ) * (SeedZ[xs][zs] - AbsoluteZ);
+				const double Dx = static_cast<double>(SeedX[xs][zs]) - static_cast<double>(AbsoluteX);
+				const double Dz = static_cast<double>(SeedZ[xs][zs]) - static_cast<double>(AbsoluteZ);
+				const double Dist = Dx * Dx + Dz * Dz;
 				if (Dist >= MinDist)
 				{
 					continue;
@@ -588,6 +604,7 @@ void cBioGenMultiStepMap::ApplyTemperatureHumidity(cChunkCoords a_ChunkCoords, c
 
 void cBioGenMultiStepMap::Distort(int a_BlockX, int a_BlockZ, int & a_DistortedX, int & a_DistortedZ, int a_CellSize)
 {
+	a_CellSize = std::max(a_CellSize, 1);
 	double NoiseX = m_Noise3.CubicNoise2D(     static_cast<float>(a_BlockX / a_CellSize),      static_cast<float>(a_BlockZ / a_CellSize));
 	NoiseX += 0.5 * m_Noise2.CubicNoise2D(2 *  static_cast<float>(a_BlockX / a_CellSize), 2 *  static_cast<float>(a_BlockZ / a_CellSize));
 	NoiseX += 0.1 * m_Noise1.CubicNoise2D(16 * static_cast<float>(a_BlockX / a_CellSize), 16 * static_cast<float>(a_BlockZ / a_CellSize));
@@ -716,14 +733,14 @@ void cBioGenMultiStepMap::FreezeWaterBiomes(cChunkDef::BiomeMap & a_BiomeMap, co
 // cBioGenTwoLevel:
 
 cBioGenTwoLevel::cBioGenTwoLevel(int a_Seed) :
-	m_VoronoiLarge(a_Seed + 1000),
-	m_VoronoiSmall(a_Seed + 2000),
-	m_Noise1(a_Seed + 5001),
-	m_Noise2(a_Seed + 5002),
-	m_Noise3(a_Seed + 5003),
-	m_Noise4(a_Seed + 5004),
-	m_Noise5(a_Seed + 5005),
-	m_Noise6(a_Seed + 5006),
+	m_VoronoiLarge(SeedOffset(a_Seed, 1000)),
+	m_VoronoiSmall(SeedOffset(a_Seed, 2000)),
+	m_Noise1(SeedOffset(a_Seed, 5001)),
+	m_Noise2(SeedOffset(a_Seed, 5002)),
+	m_Noise3(SeedOffset(a_Seed, 5003)),
+	m_Noise4(SeedOffset(a_Seed, 5004)),
+	m_Noise5(SeedOffset(a_Seed, 5005)),
+	m_Noise6(SeedOffset(a_Seed, 5006)),
 	m_FreqX1(0.0),
 	m_AmpX1(0.0),
 	m_FreqX2(0.0),
@@ -902,8 +919,8 @@ EMCSBiome cBioGenTwoLevel::SelectBiome(int a_BiomeGroup, size_t a_BiomeIdx, int 
 
 void cBioGenTwoLevel::InitializeBiomeGen(cIniFile & a_IniFile)
 {
-	m_VoronoiLarge.SetCellSize(a_IniFile.GetValueSetI("Generator", "TwoLevelLargeCellSize", 1024));
-	m_VoronoiSmall.SetCellSize(a_IniFile.GetValueSetI("Generator", "TwoLevelSmallCellSize", 128));
+	m_VoronoiLarge.SetCellSize(std::max(a_IniFile.GetValueSetI("Generator", "TwoLevelLargeCellSize", 1024), 1));
+	m_VoronoiSmall.SetCellSize(std::max(a_IniFile.GetValueSetI("Generator", "TwoLevelSmallCellSize", 128), 1));
 	m_FreqX1 = static_cast<float>(a_IniFile.GetValueSetF("Generator", "TwoLevelDistortXOctave1Freq", 0.01));
 	m_AmpX1  = static_cast<float>(a_IniFile.GetValueSetF("Generator", "TwoLevelDistortXOctave1Amp",  80));
 	m_FreqX2 = static_cast<float>(a_IniFile.GetValueSetF("Generator", "TwoLevelDistortXOctave2Freq", 0.05));
@@ -933,20 +950,20 @@ public:
 	{
 		auto FinalRivers =
 
-			std::make_shared<cIntGenChoice<2, 7>>(a_Seed + 12)
-			| MakeIntGen<cIntGenZoom  <10>>(a_Seed + 11)
-			| MakeIntGen<cIntGenSmooth<8>>(a_Seed + 6)
-			| MakeIntGen<cIntGenSmooth<6>>(a_Seed + 5)
-			| MakeIntGen<cIntGenZoom  <8>>(a_Seed + 10)
-			| MakeIntGen<cIntGenSmooth<6>>(a_Seed + 5)
-			| MakeIntGen<cIntGenZoom  <8>>(a_Seed + 9)
-			| MakeIntGen<cIntGenSmooth<6>>(a_Seed + 5)
-			| MakeIntGen<cIntGenZoom  <8>>(a_Seed + 8)
-			| MakeIntGen<cIntGenSmooth<6>>(a_Seed + 5)
-			| MakeIntGen<cIntGenZoom  <9>>(a_Seed + 4)
-			| MakeIntGen<cIntGenRiver <7>>(a_Seed + 3)
-			| MakeIntGen<cIntGenZoom  <10>>(a_Seed + 2)
-			| MakeIntGen<cIntGenSmooth<8>>(a_Seed + 1);
+			std::make_shared<cIntGenChoice<2, 7>>(SeedOffset(a_Seed, 12))
+			| MakeIntGen<cIntGenZoom  <10>>(SeedOffset(a_Seed, 11))
+			| MakeIntGen<cIntGenSmooth<8>>(SeedOffset(a_Seed, 6))
+			| MakeIntGen<cIntGenSmooth<6>>(SeedOffset(a_Seed, 5))
+			| MakeIntGen<cIntGenZoom  <8>>(SeedOffset(a_Seed, 10))
+			| MakeIntGen<cIntGenSmooth<6>>(SeedOffset(a_Seed, 5))
+			| MakeIntGen<cIntGenZoom  <8>>(SeedOffset(a_Seed, 9))
+			| MakeIntGen<cIntGenSmooth<6>>(SeedOffset(a_Seed, 5))
+			| MakeIntGen<cIntGenZoom  <8>>(SeedOffset(a_Seed, 8))
+			| MakeIntGen<cIntGenSmooth<6>>(SeedOffset(a_Seed, 5))
+			| MakeIntGen<cIntGenZoom  <9>>(SeedOffset(a_Seed, 4))
+			| MakeIntGen<cIntGenRiver <7>>(SeedOffset(a_Seed, 3))
+			| MakeIntGen<cIntGenZoom  <10>>(SeedOffset(a_Seed, 2))
+			| MakeIntGen<cIntGenSmooth<8>>(SeedOffset(a_Seed, 1));
 
 		auto alteration =
 			std::make_shared<cIntGenZoom     <8>>(a_Seed,
@@ -954,45 +971,45 @@ public:
 		));
 
 		auto alteration2 =
-			std::make_shared<cIntGenZoom     <8>>(a_Seed + 1,
-			std::make_shared<cIntGenZoom     <6>>(a_Seed + 2,
-			std::make_shared<cIntGenZoom     <5>>(a_Seed + 1,
-			std::make_shared<cIntGenZoom     <4>>(a_Seed + 2,
-			std::make_shared<cIntGenLandOcean<4>>(a_Seed + 1, 10
+			std::make_shared<cIntGenZoom     <8>>(SeedOffset(a_Seed, 1),
+			std::make_shared<cIntGenZoom     <6>>(SeedOffset(a_Seed, 2),
+			std::make_shared<cIntGenZoom     <5>>(SeedOffset(a_Seed, 1),
+			std::make_shared<cIntGenZoom     <4>>(SeedOffset(a_Seed, 2),
+			std::make_shared<cIntGenLandOcean<4>>(SeedOffset(a_Seed, 1), 10
 		)))));
 
 		auto FinalBiomes =
-			std::make_shared<cIntGenSmooth         <8>> (a_Seed + 1,
-			std::make_shared<cIntGenZoom           <10>>(a_Seed + 15,
-			std::make_shared<cIntGenSmooth         <7>> (a_Seed + 1,
-			std::make_shared<cIntGenZoom           <9>> (a_Seed + 16,
+			std::make_shared<cIntGenSmooth         <8>> (SeedOffset(a_Seed, 1),
+			std::make_shared<cIntGenZoom           <10>>(SeedOffset(a_Seed, 15),
+			std::make_shared<cIntGenSmooth         <7>> (SeedOffset(a_Seed, 1),
+			std::make_shared<cIntGenZoom           <9>> (SeedOffset(a_Seed, 16),
 			std::make_shared<cIntGenBeaches        <6>> (
-			std::make_shared<cIntGenZoom           <8>> (a_Seed + 1,
-			std::make_shared<cIntGenAddIslands     <6>> (a_Seed + 2004, 10,
-			std::make_shared<cIntGenAddToOcean     <6>> (a_Seed + 10, 500, biDeepOcean,
-			std::make_shared<cIntGenReplaceRandomly<8>> (a_Seed + 1, biPlains, biSunflowerPlains, 20,
-			std::make_shared<cIntGenMBiomes        <8>> (a_Seed + 5, alteration2,
-			std::make_shared<cIntGenAlternateBiomes<8>> (a_Seed + 1, alteration,
-			std::make_shared<cIntGenBiomeEdges     <8>> (a_Seed + 3,
-			std::make_shared<cIntGenZoom           <10>>(a_Seed + 2,
-			std::make_shared<cIntGenZoom           <7>> (a_Seed + 4,
-			std::make_shared<cIntGenReplaceRandomly<5>> (a_Seed + 99, biIcePlains, biIcePlainsSpikes, 50,
-			std::make_shared<cIntGenZoom           <5>> (a_Seed + 8,
-			std::make_shared<cIntGenAddToOcean     <4>> (a_Seed + 10, 300, biDeepOcean,
-			std::make_shared<cIntGenAddToOcean     <6>> (a_Seed + 9, 8, biMushroomIsland,
-			std::make_shared<cIntGenBiomes         <8>> (a_Seed + 3000,
-			std::make_shared<cIntGenAddIslands     <8>> (a_Seed + 2000, 200,
-			std::make_shared<cIntGenZoom           <8>> (a_Seed + 5,
-			std::make_shared<cIntGenRareBiomeGroups<6>> (a_Seed + 5, 50,
+			std::make_shared<cIntGenZoom           <8>> (SeedOffset(a_Seed, 1),
+			std::make_shared<cIntGenAddIslands     <6>> (SeedOffset(a_Seed, 2004), 10,
+			std::make_shared<cIntGenAddToOcean     <6>> (SeedOffset(a_Seed, 10), 500, biDeepOcean,
+			std::make_shared<cIntGenReplaceRandomly<8>> (SeedOffset(a_Seed, 1), biPlains, biSunflowerPlains, 20,
+			std::make_shared<cIntGenMBiomes        <8>> (SeedOffset(a_Seed, 5), alteration2,
+			std::make_shared<cIntGenAlternateBiomes<8>> (SeedOffset(a_Seed, 1), alteration,
+			std::make_shared<cIntGenBiomeEdges     <8>> (SeedOffset(a_Seed, 3),
+			std::make_shared<cIntGenZoom           <10>>(SeedOffset(a_Seed, 2),
+			std::make_shared<cIntGenZoom           <7>> (SeedOffset(a_Seed, 4),
+			std::make_shared<cIntGenReplaceRandomly<5>> (SeedOffset(a_Seed, 99), biIcePlains, biIcePlainsSpikes, 50,
+			std::make_shared<cIntGenZoom           <5>> (SeedOffset(a_Seed, 8),
+			std::make_shared<cIntGenAddToOcean     <4>> (SeedOffset(a_Seed, 10), 300, biDeepOcean,
+			std::make_shared<cIntGenAddToOcean     <6>> (SeedOffset(a_Seed, 9), 8, biMushroomIsland,
+			std::make_shared<cIntGenBiomes         <8>> (SeedOffset(a_Seed, 3000),
+			std::make_shared<cIntGenAddIslands     <8>> (SeedOffset(a_Seed, 2000), 200,
+			std::make_shared<cIntGenZoom           <8>> (SeedOffset(a_Seed, 5),
+			std::make_shared<cIntGenRareBiomeGroups<6>> (SeedOffset(a_Seed, 5), 50,
 			std::make_shared<cIntGenBiomeGroupEdges<6>> (
-			std::make_shared<cIntGenAddIslands     <8>> (a_Seed + 2000, 200,
-			std::make_shared<cIntGenZoom           <8>> (a_Seed + 7,
-			std::make_shared<cIntGenSetRandomly    <6>> (a_Seed + 8, 50, bgOcean,
-			std::make_shared<cIntGenReplaceRandomly<6>> (a_Seed + 101, bgIce, bgTemperate, 150,
-			std::make_shared<cIntGenAddIslands     <6>> (a_Seed + 2000, 200,
-			std::make_shared<cIntGenSetRandomly    <6>> (a_Seed + 9, 50, bgOcean,
-			std::make_shared<cIntGenLandOcean      <5>> (a_Seed + 100, 30)
-			| MakeIntGen<cIntGenZoom           <6>> (a_Seed + 10)
+			std::make_shared<cIntGenAddIslands     <8>> (SeedOffset(a_Seed, 2000), 200,
+			std::make_shared<cIntGenZoom           <8>> (SeedOffset(a_Seed, 7),
+			std::make_shared<cIntGenSetRandomly    <6>> (SeedOffset(a_Seed, 8), 50, bgOcean,
+			std::make_shared<cIntGenReplaceRandomly<6>> (SeedOffset(a_Seed, 101), bgIce, bgTemperate, 150,
+			std::make_shared<cIntGenAddIslands     <6>> (SeedOffset(a_Seed, 2000), 200,
+			std::make_shared<cIntGenSetRandomly    <6>> (SeedOffset(a_Seed, 9), 50, bgOcean,
+			std::make_shared<cIntGenLandOcean      <5>> (SeedOffset(a_Seed, 100), 30)
+			| MakeIntGen<cIntGenZoom           <6>> (SeedOffset(a_Seed, 10))
 		)))))))))))))))))))))))))))));
 
 		m_Gen =
@@ -1036,20 +1053,20 @@ public:
 	cBioGenProtGrown(int a_Seed)
 	{
 		auto FinalRivers =
-			std::make_shared<cProtIntGenSmooth>(a_Seed + 1,
-			std::make_shared<cProtIntGenZoom  >(a_Seed + 2,
-			std::make_shared<cProtIntGenRiver >(a_Seed + 3,
-			std::make_shared<cProtIntGenZoom  >(a_Seed + 4,
-			std::make_shared<cProtIntGenSmooth>(a_Seed + 5,
-			std::make_shared<cProtIntGenZoom  >(a_Seed + 8,
-			std::make_shared<cProtIntGenSmooth>(a_Seed + 5,
-			std::make_shared<cProtIntGenZoom  >(a_Seed + 9,
-			std::make_shared<cProtIntGenSmooth>(a_Seed + 5,
-			std::make_shared<cProtIntGenZoom  >(a_Seed + 10,
-			std::make_shared<cProtIntGenSmooth>(a_Seed + 5,
-			std::make_shared<cProtIntGenSmooth>(a_Seed + 6,
-			std::make_shared<cProtIntGenZoom  >(a_Seed + 11,
-			std::make_shared<cProtIntGenChoice>(a_Seed + 12, 2
+			std::make_shared<cProtIntGenSmooth>(SeedOffset(a_Seed, 1),
+			std::make_shared<cProtIntGenZoom  >(SeedOffset(a_Seed, 2),
+			std::make_shared<cProtIntGenRiver >(SeedOffset(a_Seed, 3),
+			std::make_shared<cProtIntGenZoom  >(SeedOffset(a_Seed, 4),
+			std::make_shared<cProtIntGenSmooth>(SeedOffset(a_Seed, 5),
+			std::make_shared<cProtIntGenZoom  >(SeedOffset(a_Seed, 8),
+			std::make_shared<cProtIntGenSmooth>(SeedOffset(a_Seed, 5),
+			std::make_shared<cProtIntGenZoom  >(SeedOffset(a_Seed, 9),
+			std::make_shared<cProtIntGenSmooth>(SeedOffset(a_Seed, 5),
+			std::make_shared<cProtIntGenZoom  >(SeedOffset(a_Seed, 10),
+			std::make_shared<cProtIntGenSmooth>(SeedOffset(a_Seed, 5),
+			std::make_shared<cProtIntGenSmooth>(SeedOffset(a_Seed, 6),
+			std::make_shared<cProtIntGenZoom  >(SeedOffset(a_Seed, 11),
+			std::make_shared<cProtIntGenChoice>(SeedOffset(a_Seed, 12), 2
 		))))))))))))));
 
 		auto alteration =
@@ -1058,45 +1075,45 @@ public:
 		));
 
 		auto alteration2 =
-			std::make_shared<cProtIntGenZoom     >(a_Seed + 1,
-			std::make_shared<cProtIntGenZoom     >(a_Seed + 2,
-			std::make_shared<cProtIntGenZoom     >(a_Seed + 1,
-			std::make_shared<cProtIntGenZoom     >(a_Seed + 2,
-			std::make_shared<cProtIntGenLandOcean>(a_Seed + 1, 10
+			std::make_shared<cProtIntGenZoom     >(SeedOffset(a_Seed, 1),
+			std::make_shared<cProtIntGenZoom     >(SeedOffset(a_Seed, 2),
+			std::make_shared<cProtIntGenZoom     >(SeedOffset(a_Seed, 1),
+			std::make_shared<cProtIntGenZoom     >(SeedOffset(a_Seed, 2),
+			std::make_shared<cProtIntGenLandOcean>(SeedOffset(a_Seed, 1), 10
 		)))));
 
 		auto FinalBiomes =
-			std::make_shared<cProtIntGenSmooth         >(a_Seed + 1,
-			std::make_shared<cProtIntGenZoom           >(a_Seed + 15,
-			std::make_shared<cProtIntGenSmooth         >(a_Seed + 1,
-			std::make_shared<cProtIntGenZoom           >(a_Seed + 16,
+			std::make_shared<cProtIntGenSmooth         >(SeedOffset(a_Seed, 1),
+			std::make_shared<cProtIntGenZoom           >(SeedOffset(a_Seed, 15),
+			std::make_shared<cProtIntGenSmooth         >(SeedOffset(a_Seed, 1),
+			std::make_shared<cProtIntGenZoom           >(SeedOffset(a_Seed, 16),
 			std::make_shared<cProtIntGenBeaches        >(
-			std::make_shared<cProtIntGenZoom           >(a_Seed + 1,
-			std::make_shared<cProtIntGenAddIslands     >(a_Seed + 2004, 10,
-			std::make_shared<cProtIntGenAddToOcean     >(a_Seed + 10, 500, biDeepOcean,
-			std::make_shared<cProtIntGenReplaceRandomly>(a_Seed + 1, biPlains, biSunflowerPlains, 20,
-			std::make_shared<cProtIntGenMBiomes        >(a_Seed + 5, alteration2,
-			std::make_shared<cProtIntGenAlternateBiomes>(a_Seed + 1, alteration,
-			std::make_shared<cProtIntGenBiomeEdges     >(a_Seed + 3,
-			std::make_shared<cProtIntGenZoom           >(a_Seed + 2,
-			std::make_shared<cProtIntGenZoom           >(a_Seed + 4,
-			std::make_shared<cProtIntGenReplaceRandomly>(a_Seed + 99, biIcePlains, biIcePlainsSpikes, 50,
-			std::make_shared<cProtIntGenZoom           >(a_Seed + 8,
-			std::make_shared<cProtIntGenAddToOcean     >(a_Seed + 10, 300, biDeepOcean,
-			std::make_shared<cProtIntGenAddToOcean     >(a_Seed + 9, 8, biMushroomIsland,
-			std::make_shared<cProtIntGenBiomes         >(a_Seed + 3000,
-			std::make_shared<cProtIntGenAddIslands     >(a_Seed + 2000, 200,
-			std::make_shared<cProtIntGenZoom           >(a_Seed + 5,
-			std::make_shared<cProtIntGenRareBiomeGroups>(a_Seed + 5, 50,
+			std::make_shared<cProtIntGenZoom           >(SeedOffset(a_Seed, 1),
+			std::make_shared<cProtIntGenAddIslands     >(SeedOffset(a_Seed, 2004), 10,
+			std::make_shared<cProtIntGenAddToOcean     >(SeedOffset(a_Seed, 10), 500, biDeepOcean,
+			std::make_shared<cProtIntGenReplaceRandomly>(SeedOffset(a_Seed, 1), biPlains, biSunflowerPlains, 20,
+			std::make_shared<cProtIntGenMBiomes        >(SeedOffset(a_Seed, 5), alteration2,
+			std::make_shared<cProtIntGenAlternateBiomes>(SeedOffset(a_Seed, 1), alteration,
+			std::make_shared<cProtIntGenBiomeEdges     >(SeedOffset(a_Seed, 3),
+			std::make_shared<cProtIntGenZoom           >(SeedOffset(a_Seed, 2),
+			std::make_shared<cProtIntGenZoom           >(SeedOffset(a_Seed, 4),
+			std::make_shared<cProtIntGenReplaceRandomly>(SeedOffset(a_Seed, 99), biIcePlains, biIcePlainsSpikes, 50,
+			std::make_shared<cProtIntGenZoom           >(SeedOffset(a_Seed, 8),
+			std::make_shared<cProtIntGenAddToOcean     >(SeedOffset(a_Seed, 10), 300, biDeepOcean,
+			std::make_shared<cProtIntGenAddToOcean     >(SeedOffset(a_Seed, 9), 8, biMushroomIsland,
+			std::make_shared<cProtIntGenBiomes         >(SeedOffset(a_Seed, 3000),
+			std::make_shared<cProtIntGenAddIslands     >(SeedOffset(a_Seed, 2000), 200,
+			std::make_shared<cProtIntGenZoom           >(SeedOffset(a_Seed, 5),
+			std::make_shared<cProtIntGenRareBiomeGroups>(SeedOffset(a_Seed, 5), 50,
 			std::make_shared<cProtIntGenBiomeGroupEdges>(
-			std::make_shared<cProtIntGenAddIslands     >(a_Seed + 2000, 200,
-			std::make_shared<cProtIntGenZoom           >(a_Seed + 7,
-			std::make_shared<cProtIntGenSetRandomly    >(a_Seed + 8, 50, bgOcean,
-			std::make_shared<cProtIntGenReplaceRandomly>(a_Seed + 101, bgIce, bgTemperate, 150,
-			std::make_shared<cProtIntGenAddIslands     >(a_Seed + 2000, 200,
-			std::make_shared<cProtIntGenSetRandomly    >(a_Seed + 9, 50, bgOcean,
-			std::make_shared<cProtIntGenZoom           >(a_Seed + 10,
-			std::make_shared<cProtIntGenLandOcean      >(a_Seed + 100, 30
+			std::make_shared<cProtIntGenAddIslands     >(SeedOffset(a_Seed, 2000), 200,
+			std::make_shared<cProtIntGenZoom           >(SeedOffset(a_Seed, 7),
+			std::make_shared<cProtIntGenSetRandomly    >(SeedOffset(a_Seed, 8), 50, bgOcean,
+			std::make_shared<cProtIntGenReplaceRandomly>(SeedOffset(a_Seed, 101), bgIce, bgTemperate, 150,
+			std::make_shared<cProtIntGenAddIslands     >(SeedOffset(a_Seed, 2000), 200,
+			std::make_shared<cProtIntGenSetRandomly    >(SeedOffset(a_Seed, 9), 50, bgOcean,
+			std::make_shared<cProtIntGenZoom           >(SeedOffset(a_Seed, 10),
+			std::make_shared<cProtIntGenLandOcean      >(SeedOffset(a_Seed, 100), 30
 		)))))))))))))))))))))))))))))));
 
 		m_Gen =

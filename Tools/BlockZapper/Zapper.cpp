@@ -94,12 +94,17 @@ void cZapper::ZapRegionInMCAFile(const cRegion & a_Region, int a_MCAX, int a_MCA
 	}
 
 	AString DataOut;
-	DataOut.reserve(fIn.GetSize());
+	const Int64 InSize = fIn.GetSize();
+	if ((InSize > 0) && (static_cast<UInt64>(InSize) <= static_cast<UInt64>(std::numeric_limits<size_t>::max())))
+	{
+		DataOut.reserve(static_cast<size_t>(InSize));
+	}
 
 	int HeaderIn[2048];
 	if (fIn.Read(HeaderIn, sizeof(HeaderIn)) != sizeof(HeaderIn))
 	{
 		fprintf(stderr, "Cannot read header from file \"%s\", skipping file.", FileNameIn.c_str());
+		return;
 	}
 	int HeaderOut[2048];
 	for (int i = 0; i < 1024; i++)
@@ -154,24 +159,38 @@ void cZapper::ZapRegionInMCAFile(const cRegion & a_Region, int a_MCAX, int a_MCA
 
 void cZapper::LoadChunkData(cFile & a_InFile, int a_ChunkHeaderValue, AString & a_ChunkData, int a_ChunkX, int a_ChunkZ)
 {
-	a_ChunkHeaderValue = ntohl(a_ChunkHeaderValue);  // Convert from big-endian to system-endian
-	int ChunkOffset = (a_ChunkHeaderValue >> 8) * 4096;
-	int ChunkSize = (a_ChunkHeaderValue & 0xff) * 4096;
-	a_InFile.Seek(ChunkOffset);
+	const UInt32 HeaderVal = ntohl(static_cast<UInt32>(a_ChunkHeaderValue));  // Convert from big-endian to system-endian
+	const UInt32 SectorOffset = HeaderVal >> 8U;
+	const UInt32 SectorSize = (HeaderVal & 0xffU) * 4096U;
+	if ((SectorOffset < 2U) || (SectorSize < 5U))
+	{
+		return;
+	}
+	if (a_InFile.Seek(static_cast<Int64>(SectorOffset) * 4096) < 0)
+	{
+		return;
+	}
 	unsigned char ChunkHeader[5];
-	a_InFile.Read(ChunkHeader, sizeof(ChunkHeader));
+	if (a_InFile.Read(ChunkHeader, sizeof(ChunkHeader)) != sizeof(ChunkHeader))
+	{
+		return;
+	}
 	if (ChunkHeader[4] != 2)
 	{
 		fprintf(stderr, "Chunk [%d, %d] is compressed in an unknown scheme (%d), skipping", a_ChunkX, a_ChunkZ, ChunkHeader[4]);
 		return;
 	}
-	int ActualSize = (ChunkHeader[0] << 24) |  (ChunkHeader[1] << 16) | (ChunkHeader[2] << 8) | ChunkHeader[3];
-	ActualSize -= 1;  // Compression took 1 byte
-	a_ChunkData.resize(ActualSize);
-	int BytesRead = a_InFile.Read((void *)(a_ChunkData.data()), ActualSize);
-	if (BytesRead != ActualSize)
+	const UInt32 RawSize = (static_cast<UInt32>(ChunkHeader[0]) << 24U) | (static_cast<UInt32>(ChunkHeader[1]) << 16U) | (static_cast<UInt32>(ChunkHeader[2]) << 8U) | static_cast<UInt32>(ChunkHeader[3]);
+	if ((RawSize < 1U) || (RawSize > (SectorSize - 4U)))
 	{
-		fprintf(stderr, "Chunk is truncated in file (%d bytes out of %d), skipping.", BytesRead, ActualSize);
+		return;
+	}
+	const size_t ActualSize = static_cast<size_t>(RawSize - 1U);  // Compression took 1 byte
+	a_ChunkData.resize(ActualSize);
+	const int BytesRead = a_InFile.Read(a_ChunkData.data(), ActualSize);
+	if ((BytesRead < 0) || (static_cast<size_t>(BytesRead) != ActualSize))
+	{
+		fprintf(stderr, "Chunk is truncated in file (%d bytes out of %zu), skipping.", BytesRead, ActualSize);
 		a_ChunkData.clear();
 		return;
 	}

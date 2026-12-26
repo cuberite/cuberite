@@ -635,14 +635,16 @@ void cBlockArea::DumpToRawFile(const AString & a_FileName)
 void cBlockArea::Crop(int a_AddMinX, int a_SubMaxX, int a_AddMinY, int a_SubMaxY, int a_AddMinZ, int a_SubMaxZ)
 {
 	if (
-		(a_AddMinX + a_SubMaxX >= m_Size.x) ||
-		(a_AddMinY + a_SubMaxY >= m_Size.y) ||
-		(a_AddMinZ + a_SubMaxZ >= m_Size.z)
+		(a_AddMinX < 0) || (a_SubMaxX < 0) ||
+		(a_AddMinY < 0) || (a_SubMaxY < 0) ||
+		(a_AddMinZ < 0) || (a_SubMaxZ < 0) ||
+		(static_cast<Int64>(a_AddMinX) + static_cast<Int64>(a_SubMaxX) >= m_Size.x) ||
+		(static_cast<Int64>(a_AddMinY) + static_cast<Int64>(a_SubMaxY) >= m_Size.y) ||
+		(static_cast<Int64>(a_AddMinZ) + static_cast<Int64>(a_SubMaxZ) >= m_Size.z)
 	)
 	{
-		LOGWARNING("cBlockArea:Crop called with more croping than the dimensions: %d x %d x %d with cropping %d, %d and %d",
-			m_Size.x, m_Size.y, m_Size.z,
-			a_AddMinX + a_SubMaxX, a_AddMinY + a_SubMaxY, a_AddMinZ + a_SubMaxZ
+		LOGWARNING("cBlockArea:Crop called with invalid cropping for dimensions: %d x %d x %d",
+			m_Size.x, m_Size.y, m_Size.z
 		);
 		return;
 	}
@@ -663,17 +665,28 @@ void cBlockArea::Crop(int a_AddMinX, int a_SubMaxX, int a_AddMinY, int a_SubMaxY
 	{
 		CropNibbles(m_BlockSkyLight, a_AddMinX, a_SubMaxX, a_AddMinY, a_SubMaxY, a_AddMinZ, a_SubMaxZ);
 	}
+	const Vector3i OldSize = m_Size;
+	m_Origin.Move(a_AddMinX, a_AddMinY, a_AddMinZ);
+	m_Size.x -= a_AddMinX + a_SubMaxX;
+	m_Size.y -= a_AddMinY + a_SubMaxY;
+	m_Size.z -= a_AddMinZ + a_SubMaxZ;
+
 	if (HasBlockEntities())
 	{
 		const Vector3i AddMin{ a_AddMinX, a_AddMinY, a_AddMinZ };
-		const cCuboid CropBox{ AddMin, m_Size - Vector3i{a_SubMaxX, a_SubMaxY, a_SubMaxZ} };
+		// cCuboid::IsInside is inclusive on both bounds, so subtract 1 from the exclusive upper bound:
+		const cCuboid CropBox{ AddMin, OldSize - Vector3i{a_SubMaxX + 1, a_SubMaxY + 1, a_SubMaxZ + 1} };
 
-		// Move and crop block Entities:
+		// Move and crop block Entities using the updated m_Size:
 		cBlockEntities oldBE;
 		std::swap(oldBE, *m_BlockEntities);
 		for (auto & keyPair: oldBE)
 		{
 			auto & be = keyPair.second;
+			if (be == nullptr)
+			{
+				continue;
+			}
 			auto Pos = be->GetPos();
 			if (CropBox.IsInside(Pos))
 			{
@@ -684,11 +697,6 @@ void cBlockArea::Crop(int a_AddMinX, int a_SubMaxX, int a_AddMinY, int a_SubMaxY
 			}
 		}
 	}
-
-	m_Origin.Move(a_AddMinX, a_AddMinY, a_AddMinZ);
-	m_Size.x -= a_AddMinX + a_SubMaxX;
-	m_Size.y -= a_AddMinY + a_SubMaxY;
-	m_Size.z -= a_AddMinZ + a_SubMaxZ;
 }
 
 
@@ -697,6 +705,37 @@ void cBlockArea::Crop(int a_AddMinX, int a_SubMaxX, int a_AddMinY, int a_SubMaxY
 
 void cBlockArea::Expand(int a_SubMinX, int a_AddMaxX, int a_SubMinY, int a_AddMaxY, int a_SubMinZ, int a_AddMaxZ)
 {
+	if (
+		(a_SubMinX < 0) || (a_AddMaxX < 0) ||
+		(a_SubMinY < 0) || (a_AddMaxY < 0) ||
+		(a_SubMinZ < 0) || (a_AddMaxZ < 0)
+	)
+	{
+		LOGWARNING("cBlockArea::Expand called with negative expansion values, ignoring.");
+		return;
+	}
+
+	const Int64 NewX = static_cast<Int64>(m_Size.x) + a_SubMinX + a_AddMaxX;
+	const Int64 NewY = static_cast<Int64>(m_Size.y) + a_SubMinY + a_AddMaxY;
+	const Int64 NewZ = static_cast<Int64>(m_Size.z) + a_SubMinZ + a_AddMaxZ;
+	constexpr UInt64 MaxBlockCount = 64ULL * 1024ULL * 1024ULL;
+	if (
+		(NewX <= 0) || (NewY <= 0) || (NewZ <= 0) ||
+		(NewX > std::numeric_limits<int>::max()) ||
+		(NewY > std::numeric_limits<int>::max()) ||
+		(NewZ > std::numeric_limits<int>::max())
+	)
+	{
+		LOGWARNING("cBlockArea::Expand resulted in invalid dimensions, ignoring.");
+		return;
+	}
+	const UInt64 AreaXY = static_cast<UInt64>(NewX) * static_cast<UInt64>(NewY);
+	if ((AreaXY > MaxBlockCount) || (AreaXY * static_cast<UInt64>(NewZ) > MaxBlockCount))
+	{
+		LOGWARNING("cBlockArea::Expand resulted in excessive volume, ignoring.");
+		return;
+	}
+
 	if (HasBlockTypes())
 	{
 		ExpandBlockTypes(a_SubMinX, a_AddMaxX, a_SubMinY, a_AddMaxY, a_SubMinZ, a_AddMaxZ);
@@ -713,14 +752,23 @@ void cBlockArea::Expand(int a_SubMinX, int a_AddMaxX, int a_SubMinY, int a_AddMa
 	{
 		ExpandNibbles(m_BlockSkyLight, a_SubMinX, a_AddMaxX, a_SubMinY, a_AddMaxY, a_SubMinZ, a_AddMaxZ);
 	}
+	m_Origin.Move(-a_SubMinX, -a_SubMinY, -a_SubMinZ);
+	m_Size.x += a_SubMinX + a_AddMaxX;
+	m_Size.y += a_SubMinY + a_AddMaxY;
+	m_Size.z += a_SubMinZ + a_AddMaxZ;
+
 	if (HasBlockEntities())
 	{
-		// Move block entities:
+		// Move block entities using the updated m_Size:
 		cBlockEntities oldBE;
 		std::swap(oldBE, *m_BlockEntities);
 		for (auto & keyPair: oldBE)
 		{
 			auto & be = keyPair.second;
+			if (be == nullptr)
+			{
+				continue;
+			}
 			auto posX = be->GetPosX() + a_SubMinX;
 			auto posY = be->GetPosY() + a_SubMinY;
 			auto posZ = be->GetPosZ() + a_SubMinZ;
@@ -728,11 +776,6 @@ void cBlockArea::Expand(int a_SubMinX, int a_AddMaxX, int a_SubMinY, int a_AddMa
 			m_BlockEntities->emplace(MakeIndex(posX, posY, posZ), std::move(be));
 		}
 	}
-
-	m_Origin.Move(-a_SubMinX, -a_SubMinY, -a_SubMinZ);
-	m_Size.x += a_SubMinX + a_AddMaxX;
-	m_Size.y += a_SubMinY + a_AddMaxY;
-	m_Size.z += a_SubMinZ + a_AddMaxZ;
 }
 
 
@@ -1635,7 +1678,10 @@ void cBlockArea::SetRelBlockType(int a_RelX, int a_RelY, int a_RelZ, BLOCKTYPE a
 		if (cBlockEntity::IsBlockEntityBlockType(a_BlockType))
 		{
 			NIBBLETYPE meta = HasBlockMetas() ? m_BlockMetas[idx] : 0;
-			m_BlockEntities->emplace(idx, cBlockEntity::CreateByBlockType(a_BlockType, meta, {a_RelX, a_RelY, a_RelZ}));
+			if (auto NewBE = cBlockEntity::CreateByBlockType(a_BlockType, meta, {a_RelX, a_RelY, a_RelZ}))
+			{
+				m_BlockEntities->emplace(idx, std::move(NewBE));
+			}
 		}
 	}
 }
@@ -1828,7 +1874,10 @@ void cBlockArea::SetRelBlockTypeMeta(int a_RelX,   int a_RelY,   int a_RelZ,   B
 		}
 		if (cBlockEntity::IsBlockEntityBlockType(a_BlockType))
 		{
-			m_BlockEntities->emplace(idx, cBlockEntity::CreateByBlockType(a_BlockType, a_BlockMeta, {a_RelX, a_RelY, a_RelZ}));
+			if (auto NewBE = cBlockEntity::CreateByBlockType(a_BlockType, a_BlockMeta, {a_RelX, a_RelY, a_RelZ}))
+			{
+				m_BlockEntities->emplace(idx, std::move(NewBE));
+			}
 		}
 	}
 }
@@ -2076,6 +2125,18 @@ int cBlockArea::GetDataTypes(void) const
 bool cBlockArea::SetSize(int a_SizeX, int a_SizeY, int a_SizeZ, int a_DataTypes)
 {
 	ASSERT(IsValidDataTypeCombination(a_DataTypes));
+	if ((a_SizeX <= 0) || (a_SizeY <= 0) || (a_SizeZ <= 0))
+	{
+		return false;
+	}
+
+	constexpr UInt64 MaxBlockCount = 64ULL * 1024ULL * 1024ULL;
+	const UInt64 AreaXY = static_cast<UInt64>(a_SizeX) * static_cast<UInt64>(a_SizeY);
+	if ((AreaXY > MaxBlockCount) || (AreaXY * static_cast<UInt64>(a_SizeZ) > MaxBlockCount))
+	{
+		return false;
+	}
+	const size_t BlockCount = static_cast<size_t>(AreaXY * static_cast<UInt64>(a_SizeZ));
 
 	BLOCKARRAY NewBlocks;
 	NIBBLEARRAY NewMetas;
@@ -2086,7 +2147,7 @@ bool cBlockArea::SetSize(int a_SizeX, int a_SizeY, int a_SizeZ, int a_DataTypes)
 	// Try to allocate the new storage
 	if ((a_DataTypes & baTypes) != 0)
 	{
-		NewBlocks.reset(new BLOCKTYPE[ToUnsigned(a_SizeX * a_SizeY * a_SizeZ)]);
+		NewBlocks.reset(new BLOCKTYPE[BlockCount]);
 		if (NewBlocks == nullptr)
 		{
 			return false;
@@ -2094,7 +2155,7 @@ bool cBlockArea::SetSize(int a_SizeX, int a_SizeY, int a_SizeZ, int a_DataTypes)
 	}
 	if ((a_DataTypes & baMetas) != 0)
 	{
-		NewMetas.reset(new NIBBLETYPE[ToUnsigned(a_SizeX * a_SizeY * a_SizeZ)]);
+		NewMetas.reset(new NIBBLETYPE[BlockCount]);
 		if (NewMetas == nullptr)
 		{
 			return false;
@@ -2102,7 +2163,7 @@ bool cBlockArea::SetSize(int a_SizeX, int a_SizeY, int a_SizeZ, int a_DataTypes)
 	}
 	if ((a_DataTypes & baLight) != 0)
 	{
-		NewLight.reset(new NIBBLETYPE[ToUnsigned(a_SizeX * a_SizeY * a_SizeZ)]);
+		NewLight.reset(new NIBBLETYPE[BlockCount]);
 		if (NewLight == nullptr)
 		{
 			return false;
@@ -2110,7 +2171,7 @@ bool cBlockArea::SetSize(int a_SizeX, int a_SizeY, int a_SizeZ, int a_DataTypes)
 	}
 	if ((a_DataTypes & baSkyLight) != 0)
 	{
-		NewSkyLight.reset(new NIBBLETYPE[ToUnsigned(a_SizeX * a_SizeY * a_SizeZ)]);
+		NewSkyLight.reset(new NIBBLETYPE[BlockCount]);
 		if (NewSkyLight == nullptr)
 		{
 			return false;
@@ -2301,20 +2362,20 @@ void cBlockArea::CropNibbles(NIBBLEARRAY & a_Array, int a_AddMinX, int a_SubMaxX
 
 void cBlockArea::ExpandBlockTypes(int a_SubMinX, int a_AddMaxX, int a_SubMinY, int a_AddMaxY, int a_SubMinZ, int a_AddMaxZ)
 {
-	int NewSizeX = m_Size.x + a_SubMinX + a_AddMaxX;
-	int NewSizeY = m_Size.y + a_SubMinY + a_AddMaxY;
-	int NewSizeZ = m_Size.z + a_SubMinZ + a_AddMaxZ;
-	size_t BlockCount = static_cast<size_t>(NewSizeX * NewSizeY * NewSizeZ);
+	const size_t NewSizeX = static_cast<size_t>(m_Size.x) + static_cast<size_t>(a_SubMinX) + static_cast<size_t>(a_AddMaxX);
+	const size_t NewSizeY = static_cast<size_t>(m_Size.y) + static_cast<size_t>(a_SubMinY) + static_cast<size_t>(a_AddMaxY);
+	const size_t NewSizeZ = static_cast<size_t>(m_Size.z) + static_cast<size_t>(a_SubMinZ) + static_cast<size_t>(a_AddMaxZ);
+	const size_t BlockCount = NewSizeX * NewSizeY * NewSizeZ;
 	BLOCKARRAY NewBlockTypes{ new BLOCKTYPE[BlockCount] };
 	memset(NewBlockTypes.get(), 0, BlockCount * sizeof(BLOCKTYPE));
 	size_t OldIndex = 0;
 	for (int y = 0; y < m_Size.y; y++)
 	{
-		int IndexBaseY = (y + a_SubMinY) * m_Size.x * m_Size.z;
+		const size_t IndexBaseY = static_cast<size_t>(y + a_SubMinY) * NewSizeX * NewSizeZ;
 		for (int z = 0; z < m_Size.z; z++)
 		{
-			int IndexBaseZ = IndexBaseY + (z + a_SubMinZ) * m_Size.x;
-			auto idx = static_cast<size_t>(IndexBaseZ + a_SubMinX);
+			const size_t IndexBaseZ = IndexBaseY + static_cast<size_t>(z + a_SubMinZ) * NewSizeX;
+			size_t idx = IndexBaseZ + static_cast<size_t>(a_SubMinX);
 			for (int x = 0; x < m_Size.x; x++)
 			{
 				NewBlockTypes[idx++] = m_BlockTypes[OldIndex++];
@@ -2330,20 +2391,20 @@ void cBlockArea::ExpandBlockTypes(int a_SubMinX, int a_AddMaxX, int a_SubMinY, i
 
 void cBlockArea::ExpandNibbles(NIBBLEARRAY & a_Array, int a_SubMinX, int a_AddMaxX, int a_SubMinY, int a_AddMaxY, int a_SubMinZ, int a_AddMaxZ)
 {
-	int NewSizeX = m_Size.x + a_SubMinX + a_AddMaxX;
-	int NewSizeY = m_Size.y + a_SubMinY + a_AddMaxY;
-	int NewSizeZ = m_Size.z + a_SubMinZ + a_AddMaxZ;
-	size_t BlockCount = static_cast<size_t>(NewSizeX * NewSizeY * NewSizeZ);
+	const size_t NewSizeX = static_cast<size_t>(m_Size.x) + static_cast<size_t>(a_SubMinX) + static_cast<size_t>(a_AddMaxX);
+	const size_t NewSizeY = static_cast<size_t>(m_Size.y) + static_cast<size_t>(a_SubMinY) + static_cast<size_t>(a_AddMaxY);
+	const size_t NewSizeZ = static_cast<size_t>(m_Size.z) + static_cast<size_t>(a_SubMinZ) + static_cast<size_t>(a_AddMaxZ);
+	const size_t BlockCount = NewSizeX * NewSizeY * NewSizeZ;
 	NIBBLEARRAY NewNibbles{ new NIBBLETYPE[BlockCount] };
 	memset(NewNibbles.get(), 0, BlockCount * sizeof(NIBBLETYPE));
 	size_t OldIndex = 0;
 	for (int y = 0; y < m_Size.y; y++)
 	{
-		int IndexBaseY = (y + a_SubMinY) * m_Size.x * m_Size.z;
+		const size_t IndexBaseY = static_cast<size_t>(y + a_SubMinY) * NewSizeX * NewSizeZ;
 		for (int z = 0; z < m_Size.z; z++)
 		{
-			int IndexBaseZ = IndexBaseY + (z + a_SubMinZ) * m_Size.x;
-			auto idx = static_cast<size_t>(IndexBaseZ + a_SubMinX);
+			const size_t IndexBaseZ = IndexBaseY + static_cast<size_t>(z + a_SubMinZ) * NewSizeX;
+			size_t idx = IndexBaseZ + static_cast<size_t>(a_SubMinX);
 			for (int x = 0; x < m_Size.x; x++)
 			{
 				NewNibbles[idx++] = a_Array[OldIndex++];
@@ -2363,7 +2424,7 @@ void cBlockArea::RelSetData(
 	NIBBLETYPE a_BlockLight, NIBBLETYPE a_BlockSkyLight
 )
 {
-	if (!IsValidCoords(a_RelX, a_RelY, a_RelZ))
+	if (!IsValidRelCoords(a_RelX, a_RelY, a_RelZ))
 	{
 		return;
 	}
@@ -2403,7 +2464,10 @@ void cBlockArea::RelSetData(
 		if (cBlockEntity::IsBlockEntityBlockType(a_BlockType))
 		{
 			// The block type should have a block entity attached to it, create an empty one:
-			m_BlockEntities->emplace(Index, cBlockEntity::CreateByBlockType(a_BlockType, a_BlockMeta, {a_RelX, a_RelY, a_RelZ}));
+			if (auto NewBE = cBlockEntity::CreateByBlockType(a_BlockType, a_BlockMeta, {a_RelX, a_RelY, a_RelZ}))
+			{
+				m_BlockEntities->emplace(Index, std::move(NewBE));
+			}
 		}
 	}
 }
@@ -2608,15 +2672,21 @@ void cBlockArea::MergeBlockEntities(int a_RelX, int a_RelY, int a_RelZ, const cB
 		{
 			auto srcIdx = a_Src.MakeIndex(srcX, srcY, srcZ);
 			auto itrSrc = a_Src.m_BlockEntities->find(srcIdx);
-			if (itrSrc != a_Src.m_BlockEntities->end())
+			if ((itrSrc != a_Src.m_BlockEntities->end()) && (itrSrc->second != nullptr))
 			{
-				m_BlockEntities->emplace(idx, itrSrc->second->Clone({x, y, z}));
+				if (auto Cloned = itrSrc->second->Clone({x, y, z}))
+				{
+					m_BlockEntities->emplace(idx, std::move(Cloned));
+				}
 				continue;
 			}
 		}
 		// No BE found in a_Src, insert a new empty one:
 		NIBBLETYPE meta = HasBlockMetas() ? m_BlockMetas[idx] : 0;
-		m_BlockEntities->emplace(idx, cBlockEntity::CreateByBlockType(type, meta, {x, y, z}));
+		if (auto NewBE = cBlockEntity::CreateByBlockType(type, meta, {x, y, z}))
+		{
+			m_BlockEntities->emplace(idx, std::move(NewBE));
+		}
 	}  // for x, z, y
 }
 
@@ -2652,7 +2722,10 @@ void cBlockArea::RescanBlockEntities(void)
 		}
 		// Create a new BE for this block:
 		NIBBLETYPE meta = HasBlockMetas() ? m_BlockMetas[idx] : 0;
-		m_BlockEntities->emplace(idx, cBlockEntity::CreateByBlockType(type, meta, {x, y, z}));
+		if (auto NewBE = cBlockEntity::CreateByBlockType(type, meta, {x, y, z}))
+		{
+			m_BlockEntities->emplace(idx, std::move(NewBE));
+		}
 	}  // for x, z, y
 }
 

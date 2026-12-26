@@ -29,10 +29,14 @@ void cDispenserEntity::DropSpenseFromSlot(cChunk & a_Chunk, int a_SlotNum)
 	Vector3i DispRelCoord(GetRelPos());
 	auto Meta = a_Chunk.GetMeta(DispRelCoord);
 	AddDropSpenserDir(DispRelCoord, Meta);
-	auto DispChunk = a_Chunk.GetRelNeighborChunkAdjustCoords(DispRelCoord);
-	if (DispChunk == nullptr)
+	if (!cChunkDef::IsValidHeight(DispRelCoord))
 	{
-		// Would dispense into / interact with a non-loaded chunk, ignore the tick
+		return;
+	}
+	auto DispChunk = a_Chunk.GetRelNeighborChunkAdjustCoords(DispRelCoord);
+	if ((DispChunk == nullptr) || !DispChunk->IsValid())
+	{
+		// Would dispense into or interact with a non-loaded chunk, ignore the tick
 		return;
 	}
 
@@ -234,7 +238,7 @@ void cDispenserEntity::DropSpenseFromSlot(cChunk & a_Chunk, int a_SlotNum)
 				// Water next to the dispenser, spawn a boat above the water block
 				spawnPos.y += 1;
 			}
-			else if (IsBlockWater(DispChunk->GetBlock(DispRelCoord.addedY(-1))))
+			else if (cChunkDef::IsValidHeight(DispRelCoord.addedY(-1)) && IsBlockWater(DispChunk->GetBlock(DispRelCoord.addedY(-1))))
 			{
 				// Water one block below the dispenser, spawn a boat at the dispenser's Y level
 				// No adjustment needed

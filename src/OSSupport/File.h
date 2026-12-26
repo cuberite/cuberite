@@ -85,14 +85,14 @@ public:
 		return Write(a_String.data(), a_String.size());
 	}
 
-	/** Seeks to iPosition bytes from file start, returns old position or -1 for failure; asserts if not open */
-	long Seek (int iPosition);
+	/** Seeks to iPosition bytes from file start, returns new position or -1 for failure; asserts if not open */
+	Int64 Seek (Int64 iPosition);
 
 	/** Returns the current position (bytes from file start) or -1 for failure; asserts if not open */
-	long Tell (void) const;
+	Int64 Tell (void) const;
 
 	/** Returns the size of file, in bytes, or -1 for failure; asserts if not open */
-	long GetSize(void) const;
+	Int64 GetSize(void) const;
 
 	/** Reads the file from current position till EOF into an AString; returns the number of bytes read or -1 for error */
 	int ReadRestOfFile(AString & a_Contents);
@@ -131,7 +131,7 @@ public:
 	static bool IsFile(const AString & a_Path);  // Exported in ManualBindings.cpp
 
 	/** Returns the size of the file, or a negative number on error */
-	static long GetSize(const AString & a_FileName);  // Exported in ManualBindings.cpp
+	static Int64 GetSize(const AString & a_FileName);  // Exported in ManualBindings.cpp
 
 	/** Creates a new folder with the specified name. Returns true if successful. Path may be relative or absolute */
 	static bool CreateFolder(const AString & a_FolderPath);  // Exported in ManualBindings.cpp

@@ -466,6 +466,11 @@ bool cByteBuffer::ReadVarInt32(UInt32 & a_Value)
 	unsigned char CurrentByte = 0;
 	do
 	{
+		if (Shift >= 32)
+		{
+			// VarInt32 cannot exceed 5 bytes (35 bits)
+			return false;
+		}
 		NEEDBYTES(1);
 		ReadBuf(&CurrentByte, 1);
 		Value |= ((static_cast<UInt32>(CurrentByte & VarInt::SEGMENT_BITS)) << Shift);
@@ -488,6 +493,11 @@ bool cByteBuffer::ReadVarInt64(UInt64 & a_Value)
 	unsigned char b = 0;
 	do
 	{
+		if (Shift >= 64)
+		{
+			// VarInt64 cannot exceed 10 bytes (70 bits)
+			return false;
+		}
 		NEEDBYTES(1);
 		ReadBuf(&b, 1);
 		Value = Value | ((static_cast<UInt64>(b & VarInt::SEGMENT_BITS)) << Shift);

@@ -31,7 +31,10 @@ public:
 
 	bool operator () (cEntity & a_Entity)
 	{
-		ASSERT(a_Entity.IsTicking());
+		if (!a_Entity.IsTicking())
+		{
+			return false;
+		}
 		if (!a_Entity.IsPickup() || (a_Entity.GetUniqueID() <= m_Pickup->GetUniqueID()) || !a_Entity.IsOnGround())
 		{
 			return false;

@@ -10,12 +10,15 @@
 
 
 
+#if defined(__clang__)
+__attribute__((no_sanitize("unsigned-integer-overflow")))
+#endif
 cVoronoiMap::cVoronoiMap(int a_Seed, int a_CellSize, int a_JitterSize) :
-	m_Noise1(a_Seed + 1),
-	m_Noise2(a_Seed + 2),
-	m_Noise3(a_Seed + 3),
+	m_Noise1(static_cast<int>(static_cast<UInt32>(a_Seed) + 1U)),
+	m_Noise2(static_cast<int>(static_cast<UInt32>(a_Seed) + 2U)),
+	m_Noise3(static_cast<int>(static_cast<UInt32>(a_Seed) + 3U)),
 	m_CellSize(std::max(a_CellSize, 2)),
-	m_JitterSize(Clamp(a_JitterSize, 1, a_CellSize)),
+	m_JitterSize(Clamp(a_JitterSize, 1, std::max(a_CellSize, 2))),
 	m_OddRowOffset(0),
 	m_CurrentCellX(9999999),  // Cell coords that are definitely out of the range for normal generator, so that the first query will overwrite them
 	m_CurrentCellZ(9999999)
@@ -71,7 +74,10 @@ int cVoronoiMap::GetValueAt(int a_X, int a_Y, int & a_MinDist)
 {
 	int SeedX, SeedY, MinDist2;
 	int res = GetValueAt(a_X, a_Y, SeedX, SeedY, MinDist2);
-	a_MinDist = (a_X - SeedX) * (a_X - SeedX) + (a_Y - SeedY) * (a_Y - SeedY);
+	const double Dx = static_cast<double>(a_X) - static_cast<double>(SeedX);
+	const double Dy = static_cast<double>(a_Y) - static_cast<double>(SeedY);
+	const double Dist = Dx * Dx + Dy * Dy;
+	a_MinDist = (Dist >= static_cast<double>(std::numeric_limits<int>::max())) ? std::numeric_limits<int>::max() : static_cast<int>(Dist);
 	return res;
 }
 
@@ -90,11 +96,11 @@ int cVoronoiMap::GetValueAt(
 
 	UpdateCell(CellX, CellY);
 
-	// Get 5x5 neighboring cell seeds, compare distance to each. Return the value in the minumim-distance cell
+	// Get 5x5 neighboring cell seeds, compare distance to each. Return the value in the minimum-distance cell
 	int NearestSeedX = 0, NearestSeedY = 0;
-	int MinDist = m_CellSize * m_CellSize * 16;  // There has to be a cell closer than this
-	int MinDist2 = MinDist;
-	int res = 0;  // Will be overriden
+	double MinDist = std::numeric_limits<double>::infinity();
+	double MinDist2 = std::numeric_limits<double>::infinity();
+	int res = 0;  // Will be overridden
 	for (int x = 0; x < 5; x++)
 	{
 		for (int y = 0; y < 5; y++)
@@ -102,7 +108,9 @@ int cVoronoiMap::GetValueAt(
 			int SeedX = m_SeedX[x][y];
 			int SeedY = m_SeedZ[x][y];
 
-			int Dist = (SeedX - a_X) * (SeedX - a_X) + (SeedY - a_Y) * (SeedY - a_Y);
+			const double Dx = static_cast<double>(SeedX) - static_cast<double>(a_X);
+			const double Dy = static_cast<double>(SeedY) - static_cast<double>(a_Y);
+			const double Dist = Dx * Dx + Dy * Dy;
 			if (Dist < MinDist)
 			{
 				NearestSeedX = SeedX;
@@ -120,7 +128,7 @@ int cVoronoiMap::GetValueAt(
 
 	a_NearestSeedX = NearestSeedX;
 	a_NearestSeedY = NearestSeedY;
-	a_MinDist2 = MinDist2;
+	a_MinDist2 = (MinDist2 >= static_cast<double>(std::numeric_limits<int>::max())) ? std::numeric_limits<int>::max() : static_cast<int>(MinDist2);
 	return res;
 }
 
@@ -139,11 +147,11 @@ void cVoronoiMap::FindNearestSeeds(
 
 	UpdateCell(CellX, CellY);
 
-	// Get 5x5 neighboring cell seeds, compare distance to each. Return the value in the minumim-distance cell
+	// Get 5x5 neighboring cell seeds, compare distance to each. Return the value in the minimum-distance cell
 	int NearestSeedX = 0, NearestSeedY = 0;
 	int SecondNearestSeedX = 0, SecondNearestSeedY = 0;
-	int MinDist = m_CellSize * m_CellSize * 16;  // There has to be a cell closer than this
-	int MinDist2 = MinDist;
+	double MinDist = std::numeric_limits<double>::infinity();
+	double MinDist2 = std::numeric_limits<double>::infinity();
 	for (int x = 0; x < 5; x++)
 	{
 		for (int y = 0; y < 5; y++)
@@ -151,7 +159,9 @@ void cVoronoiMap::FindNearestSeeds(
 			int SeedX = m_SeedX[x][y];
 			int SeedY = m_SeedZ[x][y];
 
-			int Dist = (SeedX - a_X) * (SeedX - a_X) + (SeedY - a_Y) * (SeedY - a_Y);
+			const double Dx = static_cast<double>(SeedX) - static_cast<double>(a_X);
+			const double Dy = static_cast<double>(SeedY) - static_cast<double>(a_Y);
+			const double Dist = Dx * Dx + Dy * Dy;
 			if (Dist < MinDist)
 			{
 				SecondNearestSeedX = NearestSeedX;
@@ -180,6 +190,9 @@ void cVoronoiMap::FindNearestSeeds(
 
 
 
+#if defined(__clang__)
+__attribute__((no_sanitize("unsigned-integer-overflow")))
+#endif
 void cVoronoiMap::UpdateCell(int a_CellX, int a_CellZ)
 {
 	// If the specified cell is currently cached, bail out:
@@ -188,19 +201,20 @@ void cVoronoiMap::UpdateCell(int a_CellX, int a_CellZ)
 		return;
 	}
 
-	// Update the cell cache for the new cell position:
+	// Update the cell cache for the new cell position (unsigned wraparound avoids signed overflow on huge m_CellSize):
+	const UInt32 CellSizeU = static_cast<UInt32>(m_CellSize);
 	int NoiseBaseX = a_CellX - 2;
 	int NoiseBaseZ = a_CellZ - 2;
 	for (int x = 0; x < 5; x++)
 	{
-		int BaseX = (NoiseBaseX + x) * m_CellSize;
-		int OddRowOffset = ((NoiseBaseX + x) & 0x01) * m_OddRowOffset;
+		const UInt32 BaseX = static_cast<UInt32>(NoiseBaseX + x) * CellSizeU;
+		const UInt32 OddRowOffset = static_cast<UInt32>(((NoiseBaseX + x) & 0x01) * m_OddRowOffset);
 		for (int z = 0; z < 5; z++)
 		{
 			int OffsetX = (m_Noise1.IntNoise2DInt(NoiseBaseX + x, NoiseBaseZ + z) / 8) % m_JitterSize;
 			int OffsetZ = (m_Noise2.IntNoise2DInt(NoiseBaseX + x, NoiseBaseZ + z) / 8) % m_JitterSize;
-			m_SeedX[x][z] = BaseX + OffsetX;
-			m_SeedZ[x][z] = (NoiseBaseZ + z) * m_CellSize + OddRowOffset + OffsetZ;
+			m_SeedX[x][z] = static_cast<int>(BaseX + static_cast<UInt32>(OffsetX));
+			m_SeedZ[x][z] = static_cast<int>(static_cast<UInt32>(NoiseBaseZ + z) * CellSizeU + OddRowOffset + static_cast<UInt32>(OffsetZ));
 		}  // for z
 	}  // for x
 	m_CurrentCellX = a_CellX;

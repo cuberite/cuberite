@@ -64,9 +64,12 @@ cEntity::cEntity(eEntityType a_EntityType, Vector3d a_Pos, float a_Width, float 
 	m_AirTickTimer(DROWNING_TICKS),
 	m_TicksAlive(0),
 	m_IsTicking(false),
+	m_IsDestroyed(false),
 	m_ParentChunk(nullptr),
 	m_HeadYaw(0.0),
-	m_Rot(0.0, 0.0, 0.0),
+	m_RotX(0.0),
+	m_RotY(0.0),
+	m_RotZ(0.0),
 	m_Position(a_Pos),
 	m_WaterSpeed(0, 0, 0),
 	m_Mass (0.001),  // Default 1g
@@ -108,7 +111,7 @@ const char * cEntity::GetParentClass(void) const
 
 
 
-bool cEntity::Initialize(OwnedEntity a_Self, cWorld & a_EntityWorld)
+bool cEntity::Initialize(OwnedEntity && a_Self, cWorld & a_EntityWorld)
 {
 	if (cPluginManager::Get()->CallHookSpawningEntity(a_EntityWorld, *this))
 	{
@@ -203,7 +206,7 @@ void cEntity::OnRemoveFromWorld(cWorld & a_World)
 
 void cEntity::WrapHeadYaw(void)
 {
-	m_HeadYaw = NormalizeAngleDegrees(m_HeadYaw);
+	m_HeadYaw.store(NormalizeAngleDegrees(m_HeadYaw.load(std::memory_order_relaxed)), std::memory_order_relaxed);
 }
 
 
@@ -212,8 +215,8 @@ void cEntity::WrapHeadYaw(void)
 
 void cEntity::WrapRotation(void)
 {
-	m_Rot.x = NormalizeAngleDegrees(m_Rot.x);
-	m_Rot.y = NormalizeAngleDegrees(m_Rot.y);
+	m_RotX.store(NormalizeAngleDegrees(m_RotX.load(std::memory_order_relaxed)), std::memory_order_relaxed);
+	m_RotY.store(NormalizeAngleDegrees(m_RotY.load(std::memory_order_relaxed)), std::memory_order_relaxed);
 }
 
 
@@ -242,6 +245,11 @@ void cEntity::SetParentChunk(cChunk * a_Chunk)
 
 void cEntity::Destroy()
 {
+	if (m_IsDestroyed)
+	{
+		return;
+	}
+	m_IsDestroyed = true;
 	SetIsTicking(false);
 
 	// Unleash leashed mobs
@@ -1110,7 +1118,7 @@ void cEntity::HandlePhysics(std::chrono::milliseconds a_Dt, cChunk & a_Chunk)
 			// Find top water block and sit there
 			int NextBlockY = BlockY;
 			BLOCKTYPE NextBlock = NextChunk->GetBlock(RelBlockX, NextBlockY, RelBlockZ);
-			while (IsBlockWater(NextBlock))
+			while (IsBlockWater(NextBlock) && cChunkDef::IsValidHeight({ RelBlockX, NextBlockY + 1, RelBlockZ }))
 			{
 				NextBlock = NextChunk->GetBlock(RelBlockX, ++NextBlockY, RelBlockZ);
 			}
@@ -2038,6 +2046,12 @@ void cEntity::AttachTo(cEntity & a_AttachTo)
 		Detach();
 	}
 
+	if (a_AttachTo.m_Attachee != nullptr)
+	{
+		// Detach any existing rider so its m_AttachedTo cannot dangle when a_AttachTo is destroyed:
+		a_AttachTo.m_Attachee->Detach();
+	}
+
 	// Update state information:
 	m_AttachedTo = &a_AttachTo;
 	a_AttachTo.m_Attachee = this;
@@ -2101,9 +2115,8 @@ bool cEntity::IsOrientationDirty() const
 
 void cEntity::SetHeadYaw(double a_HeadYaw)
 {
-	m_HeadYaw = a_HeadYaw;
+	m_HeadYaw.store(NormalizeAngleDegrees(a_HeadYaw), std::memory_order_relaxed);
 	m_bDirtyHead = true;
-	WrapHeadYaw();
 }
 
 
@@ -2124,9 +2137,8 @@ void cEntity::SetMass(double a_Mass)
 
 void cEntity::SetYaw(double a_Yaw)
 {
-	m_Rot.x = a_Yaw;
+	m_RotX.store(NormalizeAngleDegrees(a_Yaw), std::memory_order_relaxed);
 	m_bDirtyOrientation = true;
-	WrapRotation();
 }
 
 
@@ -2135,9 +2147,8 @@ void cEntity::SetYaw(double a_Yaw)
 
 void cEntity::SetPitch(double a_Pitch)
 {
-	m_Rot.y = a_Pitch;
+	m_RotY.store(NormalizeAngleDegrees(a_Pitch), std::memory_order_relaxed);
 	m_bDirtyOrientation = true;
-	WrapRotation();
 }
 
 
@@ -2146,7 +2157,7 @@ void cEntity::SetPitch(double a_Pitch)
 
 void cEntity::SetRoll(double a_Roll)
 {
-	m_Rot.z = a_Roll;
+	m_RotZ.store(a_Roll, std::memory_order_relaxed);
 	m_bDirtyOrientation = true;
 }
 
@@ -2267,7 +2278,7 @@ bool cEntity::IsTicking(void) const
 Vector3d cEntity::GetLookVector(void) const
 {
 	Matrix4d m;
-	m.Init(Vector3d(), 0, m_Rot.x, -m_Rot.y);
+	m.Init(Vector3d(), 0, GetYaw(), -GetPitch());
 	Vector3d Look = m.Transform(Vector3d(0, 0, 1));
 	return Look;
 }

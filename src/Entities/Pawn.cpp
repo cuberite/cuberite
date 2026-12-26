@@ -31,7 +31,7 @@ cPawn::cPawn(eEntityType a_EntityType, float a_Width, float a_Height) :
 
 void cPawn::Tick(std::chrono::milliseconds a_Dt, cChunk & a_Chunk)
 {
-	std::vector<cEntityEffect *> EffectsToTick;
+	std::vector<cEntityEffect::eType> EffectsToTick;
 
 	// Iterate through this entity's applied effects
 	for (tEffectMap::iterator iter = m_EntityEffects.begin(); iter != m_EntityEffects.end();)
@@ -48,19 +48,23 @@ void cPawn::Tick(std::chrono::milliseconds a_Dt, cChunk & a_Chunk)
 		{
 			RemoveEntityEffect(EffectType);
 		}
-		// Call OnTick later to make sure the iterator won't be invalid
+		// Call OnTick later by key so ClearEntityEffects() during OnTick() cannot leave dangling pointers
 		else
 		{
-			EffectsToTick.push_back(Effect);
+			EffectsToTick.push_back(EffectType);
 		}
 
 		// TODO: Check for discrepancies between client and server effect values
 	}
 
 
-	for (auto * Effect : EffectsToTick)
+	for (const auto EffectType : EffectsToTick)
 	{
-		Effect->OnTick(*this);
+		auto itr = m_EntityEffects.find(EffectType);
+		if (itr != m_EntityEffects.end())
+		{
+			itr->second->OnTick(*this);
+		}
 	}
 
 	// Spectators cannot push entities around

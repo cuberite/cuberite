@@ -12,21 +12,19 @@
 
 
 /** Returns the map of string => eMergeStrategy used when translating cubeset file merge strategies. */
-static std::map<AString, cBlockArea::eMergeStrategy> & GetMergeStrategyMap(void)
+static const std::map<AString, cBlockArea::eMergeStrategy> & GetMergeStrategyMap(void)
 {
-	static std::map<AString, cBlockArea::eMergeStrategy> msmap;
-	if (msmap.empty())
+	static const std::map<AString, cBlockArea::eMergeStrategy> msmap =
 	{
-		// This is the first use, initialize the map:
-		msmap["msOverwrite"]     = cBlockArea::msOverwrite;
-		msmap["msFillAir"]       = cBlockArea::msFillAir;
-		msmap["msImprint"]       = cBlockArea::msImprint;
-		msmap["msLake"]          = cBlockArea::msLake;
-		msmap["msSpongePrint"]   = cBlockArea::msSpongePrint;
-		msmap["msDifference"]    = cBlockArea::msDifference;
-		msmap["msSimpleCompare"] = cBlockArea::msSimpleCompare;
-		msmap["msMask"]          = cBlockArea::msMask;
-	}
+		{ "msOverwrite",     cBlockArea::msOverwrite },
+		{ "msFillAir",       cBlockArea::msFillAir },
+		{ "msImprint",       cBlockArea::msImprint },
+		{ "msLake",          cBlockArea::msLake },
+		{ "msSpongePrint",   cBlockArea::msSpongePrint },
+		{ "msDifference",    cBlockArea::msDifference },
+		{ "msSimpleCompare", cBlockArea::msSimpleCompare },
+		{ "msMask",          cBlockArea::msMask },
+	};
 	return msmap;
 }
 
@@ -146,7 +144,9 @@ bool cPrefabPiecePool::LoadFromFile(const AString & a_FileName, bool a_LogWarnin
 
 bool cPrefabPiecePool::LoadFromString(const AString & a_Contents, const AString & a_FileName, bool a_LogWarnings)
 {
-	// If the contents start with GZip signature, ungzip and retry:
+	// If the contents start with GZip signature, ungzip once (avoiding unbounded recursive decompression):
+	AString Unpacked;
+	const AString * Data = &a_Contents;
 	if (a_Contents.substr(0, 3) == "\x1f\x8b\x08")
 	{
 		try
@@ -155,12 +155,8 @@ bool cPrefabPiecePool::LoadFromString(const AString & a_Contents, const AString 
 			{
 				reinterpret_cast<const std::byte *>(a_Contents.data()), a_Contents.size()
 			});
-
-			// Here we do an extra std::string conversion, hardly efficient, but...
-			// Better would be refactor into LoadFromByteView for the GZip decompression path, and getting cFile to support std::byte.
-			// ...so it'll do for now.
-
-			return LoadFromString(std::string(Extracted.GetStringView()), a_FileName, a_LogWarnings);
+			Unpacked.assign(Extracted.GetStringView());
+			Data = &Unpacked;
 		}
 		catch (const std::exception & Oops)
 		{
@@ -170,10 +166,10 @@ bool cPrefabPiecePool::LoadFromString(const AString & a_Contents, const AString 
 	}
 
 	// Search the first 8 KiB of the file for the format auto-detection string:
-	const auto Header = a_Contents.substr(0, 8 KiB);
+	const auto Header = Data->substr(0, 8 KiB);
 	if (Header.find("CubesetFormatVersion =") != AString::npos)
 	{
-		return LoadFromCubeset(a_Contents, a_FileName, a_LogWarnings);
+		return LoadFromCubeset(*Data, a_FileName, a_LogWarnings);
 	}
 	CONDWARNING(a_LogWarnings, "Cannot load prefabs from file %s, unknown file format", a_FileName.c_str());
 	return false;
@@ -428,12 +424,20 @@ std::unique_ptr<cPrefab> cPrefabPiecePool::LoadPrefabFromCubesetVer1(
 		return nullptr;
 	}
 
-	// Check that the size matches the data length:
-	if (static_cast<size_t>(SizeX * SizeY * SizeZ) != BlockDataStr.size())
+	// Check that the dimensions are positive and match the data length without signed overflow:
+	if ((SizeX <= 0) || (SizeY <= 0) || (SizeZ <= 0))
 	{
-		CONDWARNING(a_LogWarnings, "Cannot create piece %s from file %s, its size (%d) doesn't match the blockdata length (%u)",
+		CONDWARNING(a_LogWarnings, "Cannot create piece %s from file %s, its size (%d, %d, %d) is non-positive",
+			a_PieceName.c_str(), a_FileName.c_str(), SizeX, SizeY, SizeZ
+		);
+		return nullptr;
+	}
+	const UInt64 ExpectedVolume = static_cast<UInt64>(SizeX) * static_cast<UInt64>(SizeY);
+	if ((ExpectedVolume > BlockDataStr.size()) || ((ExpectedVolume * static_cast<UInt64>(SizeZ)) != BlockDataStr.size()))
+	{
+		CONDWARNING(a_LogWarnings, "Cannot create piece %s from file %s, its size (%dx%dx%d) doesn't match the blockdata length (%u)",
 			a_PieceName.c_str(), a_FileName.c_str(),
-			SizeX * SizeY * SizeZ, static_cast<unsigned>(BlockDataStr.size())
+			SizeX, SizeY, SizeZ, static_cast<unsigned>(BlockDataStr.size())
 		);
 		return nullptr;
 	}

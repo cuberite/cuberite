@@ -28,10 +28,29 @@ cHTTPServerConnection::~cHTTPServerConnection() = default;
 
 
 
+static AString SanitizeHeaderToken(const AString & a_Str)
+{
+	AString Clean;
+	Clean.reserve(a_Str.size());
+	for (char Ch : a_Str)
+	{
+		if ((Ch != '\r') && (Ch != '\n') && (Ch != '\0'))
+		{
+			Clean.push_back(Ch);
+		}
+	}
+	return Clean;
+}
+
+
+
+
+
 void cHTTPServerConnection::SendStatusAndReason(int a_StatusCode, const AString & a_Response)
 {
-	SendData(fmt::format(FMT_STRING("HTTP/1.1 {} {}\r\n"), a_StatusCode, a_Response));
-	SendData(fmt::format(FMT_STRING("Content-Length: {}\r\n\r\n"), a_Response));
+	const auto CleanReason = SanitizeHeaderToken(a_Response);
+	SendData(fmt::format(FMT_STRING("HTTP/1.1 {} {}\r\n"), a_StatusCode, CleanReason));
+	SendData(fmt::format(FMT_STRING("Content-Length: {}\r\n\r\n"), a_Response.size()));
 	SendData(a_Response.data(), a_Response.size());
 	m_CurrentRequest.reset();
 	m_Parser.Reset();
@@ -43,7 +62,8 @@ void cHTTPServerConnection::SendStatusAndReason(int a_StatusCode, const AString 
 
 void cHTTPServerConnection::SendNeedAuth(const AString & a_Realm)
 {
-	SendData(fmt::format(FMT_STRING("HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"{}\"\r\nContent-Length: 0\r\n\r\n"), a_Realm));
+	const auto CleanRealm = SanitizeHeaderToken(a_Realm);
+	SendData(fmt::format(FMT_STRING("HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"{}\"\r\nContent-Length: 0\r\n\r\n"), CleanRealm));
 	m_CurrentRequest.reset();
 	m_Parser.Reset();
 }
@@ -91,12 +111,13 @@ void cHTTPServerConnection::FinishResponse(void)
 
 void cHTTPServerConnection::Terminate(void)
 {
-	if (m_CurrentRequest != nullptr)
+	// Discard any in-progress malformed request without dispatching it to WebAdmin:
+	m_CurrentRequest.reset();
+	if (m_Link != nullptr)
 	{
-		m_HTTPServer.RequestFinished(*this, *m_CurrentRequest);
+		m_Link->Close();  // Terminate the connection
+		m_Link.reset();
 	}
-	m_Link->Close();  // Terminate the connection
-	m_Link.reset();
 }
 
 
@@ -115,7 +136,13 @@ void cHTTPServerConnection::OnLinkCreated(cTCPLinkPtr a_Link)
 
 void cHTTPServerConnection::OnReceivedData(const char * a_Data, size_t a_Size)
 {
-	ASSERT(m_Link != nullptr);
+	// Keep m_Link (and thus this connection via m_Link->m_Callbacks) alive for the
+	// entire duration of m_Parser.Parse() in case an error callback calls Terminate():
+	auto LinkKeepAlive = m_Link;
+	if (LinkKeepAlive == nullptr)
+	{
+		return;
+	}
 
 	m_Parser.Parse(a_Data, a_Size);
 }
@@ -126,11 +153,14 @@ void cHTTPServerConnection::OnReceivedData(const char * a_Data, size_t a_Size)
 
 void cHTTPServerConnection::OnRemoteClosed(void)
 {
+	// Keep this connection alive via m_Link while finishing any in-progress request,
+	// and clear m_Link first so any SendData() triggered by RequestFinished is a safe no-op:
+	auto LinkKeepAlive = std::move(m_Link);
 	if (m_CurrentRequest != nullptr)
 	{
 		m_HTTPServer.RequestFinished(*this, *m_CurrentRequest);
+		m_CurrentRequest.reset();
 	}
-	m_Link.reset();
 }
 
 
@@ -231,5 +261,9 @@ void cHTTPServerConnection::OnBodyFinished(void)
 
 void cHTTPServerConnection::SendData(const void * a_Data, size_t a_Size)
 {
+	if (m_Link == nullptr)
+	{
+		return;
+	}
 	m_Link->Send(a_Data, a_Size);
 }

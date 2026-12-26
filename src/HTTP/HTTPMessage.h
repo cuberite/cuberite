@@ -36,7 +36,7 @@ public:
 	/** Adds a header into the internal map of headers. Recognizes special headers: Content-Type and Content-Length */
 	virtual void AddHeader(const AString & a_Key, const AString & a_Value);
 
-	void SetContentType  (const AString & a_ContentType) { m_ContentType   = a_ContentType; }
+	void SetContentType  (const AString & a_ContentType);
 	void SetContentLength(size_t a_ContentLength)        { m_ContentLength = a_ContentLength; }
 
 	const AString & GetContentType  (void) const { return m_ContentType; }

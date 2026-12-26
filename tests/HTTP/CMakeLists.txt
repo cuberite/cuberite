@@ -62,6 +62,10 @@ target_link_libraries(HTTPMessageParser_file-exe HTTP Network OSSupport fmt::fmt
 add_executable(UrlClientTest-exe UrlClientTest.cpp)
 target_link_libraries(UrlClientTest-exe HTTP fmt::fmt)
 
+# HTTPRegressionTest: Offline regression tests for HTTP sanitization, limits, chunked extensions, and IPv6 URLs:
+add_executable(HTTPRegressionTest-exe HTTPRegressionTest.cpp)
+target_link_libraries(HTTPRegressionTest-exe HTTP Network OSSupport fmt::fmt)
+
 
 
 
@@ -86,6 +90,9 @@ add_test(NAME HTTPMessageParser_file-test4-512 COMMAND HTTPMessageParser_file-ex
 # Test the URLClient
 add_test(NAME UrlClient-test COMMAND UrlClientTest-exe)
 
+# Offline HTTP regression tests
+add_test(NAME HTTPRegression-test COMMAND HTTPRegressionTest-exe)
+
 
 
 
@@ -94,6 +101,7 @@ add_test(NAME UrlClient-test COMMAND UrlClientTest-exe)
 set_target_properties(
 	HTTPMessageParser_file-exe
 	UrlClientTest-exe
+	HTTPRegressionTest-exe
 	PROPERTIES FOLDER Tests/HTTP
 )
 set_target_properties(

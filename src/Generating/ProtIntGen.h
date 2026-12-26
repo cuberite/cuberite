@@ -174,7 +174,7 @@ public:
 		// If the centerpoint of the world is within the area, set it to bgTemperate, always:
 		if ((a_MinX <= 0) && (a_MinZ <= 0) && (a_MinX + static_cast<int>(a_SizeX) > 0) && (a_MinZ + static_cast<int>(a_SizeZ) > 0))
 		{
-			a_Values[static_cast<size_t>(-a_MinX) - static_cast<size_t>(a_MinZ) * a_SizeX] = bgTemperate;
+			a_Values[static_cast<size_t>(-a_MinX) + static_cast<size_t>(-a_MinZ) * a_SizeX] = bgTemperate;
 		}
 	}
 

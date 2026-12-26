@@ -53,7 +53,7 @@ void cSpawnPrepare::PrepareChunks(cWorld & a_World, int a_SpawnChunkX, int a_Spa
 
 	// Queue the initial chunks:
 	int MaxIdx = a_PrepareDistance * a_PrepareDistance;
-	int maxQueue = std::min(MaxIdx - 1, 100);  // Number of chunks to queue at once
+	int maxQueue = std::min(MaxIdx, 100);  // Number of chunks to queue at once
 	auto prep = std::make_shared<cSpawnPrepare>(a_World, a_SpawnChunkX, a_SpawnChunkZ, a_PrepareDistance, maxQueue, sMakeSharedTag{});
 	for (int i = 0; i < maxQueue; i++)
 	{
@@ -94,34 +94,42 @@ void cSpawnPrepare::DecodeChunkCoords(int a_Idx, int & a_ChunkX, int & a_ChunkZ)
 void cSpawnPrepare::PreparedChunkCallback(int a_ChunkX, int a_ChunkZ)
 {
 	// Check if this was the last chunk:
-	m_NumPrepared += 1;
-	if (m_NumPrepared >= m_MaxIdx)
+	const int Prepared = ++m_NumPrepared;
+	if (Prepared >= m_MaxIdx)
 	{
 		m_EvtFinished.Set();
 		// Must return here, because "this" may have gotten deleted by the previous line
 		return;
 	}
 
-	// Queue another chunk, if appropriate:
-	if (m_NextIdx < m_MaxIdx)
+	// Queue another chunk and report progress under m_CS (callback may run on both main and lighting threads):
+	int NextChunkIdx = -1;
 	{
-		int chunkX, chunkZ;
-		DecodeChunkCoords(m_NextIdx, chunkX, chunkZ);
-		m_World.GetLightingThread().QueueChunk(chunkX, chunkZ, std::make_unique<cSpawnPrepareCallback>(shared_from_this()));
-		m_NextIdx += 1;
+		cCSLock Lock(m_CS);
+		if (m_NextIdx < m_MaxIdx)
+		{
+			NextChunkIdx = m_NextIdx++;
+		}
+
+		// Report progress every 1 second:
+		auto Now = std::chrono::steady_clock::now();
+		if (Now - m_LastReportTime > std::chrono::seconds(1))
+		{
+			float PercentDone = static_cast<float>(Prepared * 100) / m_MaxIdx;
+			float ChunkSpeed = static_cast<float>((Prepared - m_LastReportChunkCount) * 1000) / std::chrono::duration_cast<std::chrono::milliseconds>(Now - m_LastReportTime).count();
+			LOG("Preparing spawn (%s): %.02f%% (%d/%d; %.02f chunks / sec)",
+				m_World.GetName().c_str(), PercentDone, Prepared, m_MaxIdx, ChunkSpeed
+			);
+			m_LastReportTime = Now;
+			m_LastReportChunkCount = Prepared;
+		}
 	}
 
-	// Report progress every 1 second:
-	auto Now = std::chrono::steady_clock::now();
-	if (Now - m_LastReportTime > std::chrono::seconds(1))
+	if (NextChunkIdx >= 0)
 	{
-		float PercentDone = static_cast<float>(m_NumPrepared * 100) / m_MaxIdx;
-		float ChunkSpeed = static_cast<float>((m_NumPrepared - m_LastReportChunkCount) * 1000) / std::chrono::duration_cast<std::chrono::milliseconds>(Now - m_LastReportTime).count();
-		LOG("Preparing spawn (%s): %.02f%% (%d/%d; %.02f chunks / sec)",
-			m_World.GetName().c_str(), PercentDone, m_NumPrepared.load(std::memory_order_seq_cst), m_MaxIdx, ChunkSpeed
-		);
-		m_LastReportTime = Now;
-		m_LastReportChunkCount = m_NumPrepared;
+		int chunkX, chunkZ;
+		DecodeChunkCoords(NextChunkIdx, chunkX, chunkZ);
+		m_World.GetLightingThread().QueueChunk(chunkX, chunkZ, std::make_unique<cSpawnPrepareCallback>(shared_from_this()));
 	}
 }
 

@@ -42,7 +42,10 @@ void cEnchantingWindow::SetProperty(size_t a_Property, short a_Value)
 
 short cEnchantingWindow::GetProperty(size_t a_Property)
 {
-	ASSERT(a_Property < m_PropertyValue.size());
+	if (a_Property >= m_PropertyValue.size())
+	{
+		return 0;
+	}
 	return m_PropertyValue[a_Property];
 }
 

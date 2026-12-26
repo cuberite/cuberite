@@ -587,7 +587,20 @@ void cProtocol_1_11_0::HandlePacketBlockPlace(cByteBuffer & a_ByteBuffer)
 	HANDLE_READ(a_ByteBuffer, ReadBEFloat, float, CursorY);
 	HANDLE_READ(a_ByteBuffer, ReadBEFloat, float, CursorZ);
 
-	m_Client->HandleRightClick(Position, FaceIntToBlockFace(Face), {FloorC(CursorX * 16), FloorC(CursorY * 16), FloorC(CursorZ * 16)}, Hand == 0);
+	if (!IsFiniteFloat(CursorX) || !IsFiniteFloat(CursorY) || !IsFiniteFloat(CursorZ))
+	{
+		return;
+	}
+
+	m_Client->HandleRightClick(
+		Position, FaceIntToBlockFace(Face),
+		{
+			FloorC(std::clamp(CursorX, 0.0f, 1.0f) * 16),
+			FloorC(std::clamp(CursorY, 0.0f, 1.0f) * 16),
+			FloorC(std::clamp(CursorZ, 0.0f, 1.0f) * 16)
+		},
+		Hand == 0
+	);
 }
 
 

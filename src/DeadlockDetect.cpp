@@ -177,7 +177,8 @@ void cDeadlockDetect::ListTrackedCSs(void)
 	{
 		LOG("CS at %p, %s: RecursionCount = %d, ThreadIDHash = %04llx",
 			static_cast<void *>(cs.first), cs.second.c_str(),
-			cs.first->m_RecursionCount, static_cast<UInt64>(std::hash<std::thread::id>()(cs.first->m_OwningThreadID))
+			cs.first->m_RecursionCount.load(std::memory_order_relaxed),
+			static_cast<UInt64>(std::hash<std::thread::id>()(cs.first->m_OwningThreadID.load(std::memory_order_relaxed)))
 		);
 	}
 }

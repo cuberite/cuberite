@@ -243,6 +243,7 @@ public:
 			BLOCKTYPE  m_ReplacedBlockType;
 			NIBBLETYPE m_ReplacedBlockMeta;
 			eBlockFace m_EntryFace;
+			bool       m_OutOfBounds = false;
 
 			virtual bool OnNextBlock(Vector3i a_CBBlockPos, BLOCKTYPE a_CBBlockType, NIBBLETYPE a_CBBlockMeta, eBlockFace a_CBEntryFace) override
 			{
@@ -254,6 +255,11 @@ public:
 					if (!cFluidSimulator::CanWashAway(a_CBBlockType))
 					{
 						a_CBBlockPos = AddFaceDirection(a_CBBlockPos, a_CBEntryFace);  // Was an unwashawayable block, can't overwrite it!
+					}
+					if (!cChunkDef::IsValidHeight(a_CBBlockPos))
+					{
+						m_OutOfBounds = true;
+						return true;  // Abort tracing so the ray does not pass through the solid block
 					}
 					m_Pos = a_CBBlockPos;  // (Block could be washed away, replace it)
 					return true;  // Abort tracing
@@ -269,7 +275,7 @@ public:
 		// cLineBlockTracer::Trace() returns true when whole line was traversed. By returning true from the callback when we hit something,
 		// we ensure that this never happens if liquid could be placed
 		// Use this to judge whether the position is valid
-		if (!Tracer.Trace(Start, End))
+		if (!Tracer.Trace(Start, End) && !Callbacks.m_OutOfBounds)
 		{
 			a_BlockPos = Callbacks.m_Pos;
 			a_BlockType = Callbacks.m_ReplacedBlockType;

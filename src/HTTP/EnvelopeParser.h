@@ -44,12 +44,22 @@ public:
 	/** Sets the IsInHeaders flag; used by cMultipartParser to simplify the parser initial conditions */
 	void SetIsInHeaders(bool a_IsInHeaders) { m_IsInHeaders = a_IsInHeaders; }
 
+	/** Controls whether RFC 7230 / 9112 obs-fold multiline header continuations are permitted.
+	HTTP requests MUST reject obs-fold (RFC 9112 section 5.2); HTTP responses and MIME may permit it. */
+	void SetAllowObsFold(bool a_Allow) { m_AllowObsFold = a_Allow; }
+
+	/** Returns whether obs-fold multiline header continuations are permitted. */
+	bool GetAllowObsFold(void) const { return m_AllowObsFold; }
+
 public:
 	/** Callbacks to call for the various events */
 	cCallbacks & m_Callbacks;
 
 	/** Set to true while the parser is still parsing the envelope headers. Once set to true, the parser will not consume any more data. */
 	bool m_IsInHeaders;
+
+	/** Whether multiline header continuation (obs-fold) is permitted. */
+	bool m_AllowObsFold;
 
 	/** Buffer for the incoming data until it is parsed */
 	AString m_IncomingData;

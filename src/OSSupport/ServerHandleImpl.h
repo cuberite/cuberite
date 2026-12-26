@@ -52,7 +52,7 @@ public:
 
 	// cServerHandle overrides:
 	virtual void Close(void) override;
-	virtual bool IsListening(void) const override { return m_IsListening; }
+	virtual bool IsListening(void) const override { return m_IsListening.load(std::memory_order_acquire); }
 
 protected:
 	/** The callbacks used to notify about incoming connections. */
@@ -65,13 +65,13 @@ protected:
 	evconnlistener * m_SecondaryConnListener;
 
 	/** Set to true when the server is initialized successfully and is listening for incoming connections. */
-	bool m_IsListening;
+	std::atomic<bool> m_IsListening;
+
+	/** Mutex protecting m_Connections and m_SelfPtr against multithreaded access. */
+	cCriticalSection m_CS;
 
 	/** Container for all currently active connections on this server. */
-	cTCPLinkImplPtrs m_Connections;
-
-	/** Mutex protecting m_Connections againt multithreaded access. */
-	cCriticalSection m_CS;
+	cTCPLinkImplPtrs m_Connections TSA_GUARDED_BY(m_CS);
 
 	/** Contains the error code for the failure to listen. Only valid for non-listening instances. */
 	int m_ErrorCode;
@@ -80,7 +80,7 @@ protected:
 	AString m_ErrorMsg;
 
 	/** The SharedPtr to self, so that it can be passed to created links. */
-	cServerHandleImplPtr m_SelfPtr;
+	cServerHandleImplPtr m_SelfPtr TSA_GUARDED_BY(m_CS);
 
 
 

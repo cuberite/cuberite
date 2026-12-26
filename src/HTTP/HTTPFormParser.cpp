@@ -14,6 +14,7 @@
 
 cHTTPFormParser::cHTTPFormParser(const cHTTPIncomingRequest & a_Request, cCallbacks & a_Callbacks) :
 	m_Callbacks(a_Callbacks),
+	m_Kind(fpkURL),
 	m_IsValid(true),
 	m_IsCurrentPartFile(false),
 	m_FileHasBeenAnnounced(false)
@@ -98,6 +99,11 @@ void cHTTPFormParser::Parse(const char * a_Data, size_t a_Size)
 
 bool cHTTPFormParser::Finish(void)
 {
+	if (!m_IsValid)
+	{
+		return false;
+	}
+
 	switch (m_Kind)
 	{
 		case fpkURL:

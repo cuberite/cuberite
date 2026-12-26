@@ -112,8 +112,9 @@ void cChunkGeneratorThread::WaitForQueueEmpty(void)
 	cCSLock Lock(m_CS);
 	while (!m_ShouldTerminate && !m_Queue.empty())
 	{
-		cCSUnlock Unlock(Lock);
+		Lock.Unlock();
 		m_evtRemoved.Wait();
+		Lock.Lock();
 	}
 }
 
@@ -170,7 +171,7 @@ void cChunkGeneratorThread::Execute(void)
 					NumChunksGenerated
 				); */
 			}
-			cCSUnlock Unlock(Lock);
+			Lock.Unlock();
 			m_Event.Wait();
 			if (m_ShouldTerminate)
 			{
@@ -179,6 +180,7 @@ void cChunkGeneratorThread::Execute(void)
 			NumChunksGenerated = 0;
 			GenerationStart = clock();
 			LastReportTick = clock();
+			Lock.Lock();
 		}
 
 		if (m_Queue.empty())

@@ -159,7 +159,7 @@ public:
 	/** Sets equiped item to the a_SlotNum slot number */
 	void          SetEquippedSlotNum(int a_SlotNum);
 	/** Returns slot number of equiped item */
-	int           GetEquippedSlotNum(void) { return m_EquippedSlotNum; }
+	int           GetEquippedSlotNum(void) const { return m_EquippedSlotNum.load(std::memory_order_relaxed); }
 
 	/** Adds (or subtracts, if a_AddToCount is negative) to the count of items in the specified slot.
 	If the slot is empty, ignores the call.
@@ -200,7 +200,7 @@ protected:
 	cItemGrid m_HotbarSlots;
 	cItemGrid m_ShieldSlots;
 
-	int m_EquippedSlotNum;
+	std::atomic<int> m_EquippedSlotNum;
 
 	cPlayer & m_Owner;
 

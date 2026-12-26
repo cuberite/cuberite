@@ -150,6 +150,10 @@ private:
 		}
 
 		const auto AbovePos = a_RelPos.addedY(1);
+		if (!cChunkDef::IsValidHeight(AbovePos))
+		{
+			return;
+		}
 		const auto Above = Chunk->GetBlock(AbovePos);
 		const auto Light = std::max(Chunk->GetBlockLight(AbovePos), Chunk->GetSkyLightAltered(AbovePos));
 

@@ -76,22 +76,23 @@ void cServerHandleImpl::Close(void)
 	}
 	m_IsListening = false;
 
-	// Shutdown all connections:
+	// Shutdown all connections and clear self-reference under m_CS so concurrent
+	// libevent Callback() cannot race on m_SelfPtr:
 	cTCPLinkImplPtrs Conns;
+	cServerHandleImplPtr SelfHold;
 	{
 		cCSLock Lock(m_CS);
 		std::swap(Conns, m_Connections);
+		SelfHold = std::move(m_SelfPtr);
 	}
 	for (const auto & conn: Conns)
 	{
 		conn->Shutdown();
 	}
 
-	// Remove the ptr to self, so that the object may be freed:
-	m_SelfPtr.reset();
-
 	// Remove self from cNetworkSingleton:
 	cNetworkSingleton::Get().RemoveServer(this);
+	// SelfHold is released here, outside m_CS, after RemoveServer.
 }
 
 
@@ -104,7 +105,10 @@ cServerHandleImplPtr cServerHandleImpl::Listen(
 )
 {
 	cServerHandleImplPtr res{new cServerHandleImpl(std::move(a_ListenCallbacks))};
-	res->m_SelfPtr = res;
+	{
+		cCSLock Lock(res->m_CS);
+		res->m_SelfPtr = res;
+	}
 	if (res->Listen(a_Port))
 	{
 		cNetworkSingleton::Get().AddServer(res);
@@ -112,7 +116,11 @@ cServerHandleImplPtr cServerHandleImpl::Listen(
 	else
 	{
 		res->m_ListenCallbacks->OnError(res->m_ErrorCode, res->m_ErrorMsg);
-		res->m_SelfPtr.reset();
+		cServerHandleImplPtr OldSelf;
+		{
+			cCSLock Lock(res->m_CS);
+			OldSelf = std::move(res->m_SelfPtr);
+		}
 	}
 	return res;
 }
@@ -222,7 +230,14 @@ bool cServerHandleImpl::Listen(UInt16 a_Port)
 		evutil_closesocket(MainSock);
 		return false;
 	}
-	m_ConnListener = evconnlistener_new(cNetworkSingleton::Get().GetEventBase(), Callback, this, LEV_OPT_CLOSE_ON_FREE | LEV_OPT_REUSEABLE, 0, MainSock);
+	m_ConnListener = evconnlistener_new(cNetworkSingleton::Get().GetEventBase(), Callback, this, LEV_OPT_CLOSE_ON_FREE | LEV_OPT_REUSEABLE | LEV_OPT_THREADSAFE, 0, MainSock);
+	if (m_ConnListener == nullptr)
+	{
+		m_ErrorCode = EVUTIL_SOCKET_ERROR();
+		m_ErrorMsg = fmt::format(FMT_STRING("Cannot create event listener on port {}: {} ({})"), a_Port, m_ErrorCode, evutil_socket_error_to_string(m_ErrorCode));
+		evutil_closesocket(MainSock);
+		return false;
+	}
 	m_IsListening = true;
 
 	if (!NeedsTwoSockets)
@@ -283,7 +298,12 @@ bool cServerHandleImpl::Listen(UInt16 a_Port)
 
 	UNUSED(err);
 
-	m_SecondaryConnListener = evconnlistener_new(cNetworkSingleton::Get().GetEventBase(), Callback, this, LEV_OPT_CLOSE_ON_FREE | LEV_OPT_REUSEABLE, 0, SecondSock);
+	m_SecondaryConnListener = evconnlistener_new(cNetworkSingleton::Get().GetEventBase(), Callback, this, LEV_OPT_CLOSE_ON_FREE | LEV_OPT_REUSEABLE | LEV_OPT_THREADSAFE, 0, SecondSock);
+	if (m_SecondaryConnListener == nullptr)
+	{
+		LOGD("Cannot create libevent listener for secondary socket on port %d", a_Port);
+		evutil_closesocket(SecondSock);
+	}
 	return true;
 }
 
@@ -293,29 +313,66 @@ bool cServerHandleImpl::Listen(UInt16 a_Port)
 
 void cServerHandleImpl::Callback(evconnlistener * a_Listener, evutil_socket_t a_Socket, sockaddr * a_Addr, int a_Len, void * a_Self)
 {
-	// Cast to true self:
+	// Cast to true self and capture a strong reference under m_CS so Close() cannot race on m_SelfPtr:
 	cServerHandleImpl * Self = static_cast<cServerHandleImpl *>(a_Self);
 	ASSERT(Self != nullptr);
-	ASSERT(Self->m_SelfPtr != nullptr);
+	cServerHandleImplPtr SelfPtr;
+	{
+		cCSLock Lock(Self->m_CS);
+		SelfPtr = Self->m_SelfPtr;
+	}
+	if (SelfPtr == nullptr)
+	{
+		evutil_closesocket(a_Socket);
+		return;
+	}
 
 	// Get the textual IP address and port number out of a_Addr:
-	char IPAddress[128];
+	char IPAddress[128] = {};
 	UInt16 Port = 0;
+	if (a_Addr == nullptr)
+	{
+		evutil_closesocket(a_Socket);
+		return;
+	}
 	switch (a_Addr->sa_family)
 	{
 		case AF_INET:
 		{
+			if (a_Len < static_cast<int>(sizeof(sockaddr_in)))
+			{
+				evutil_closesocket(a_Socket);
+				return;
+			}
 			sockaddr_in * sin = reinterpret_cast<sockaddr_in *>(a_Addr);
-			evutil_inet_ntop(AF_INET, &(sin->sin_addr), IPAddress, ARRAYCOUNT(IPAddress));
+			if (evutil_inet_ntop(AF_INET, &(sin->sin_addr), IPAddress, ARRAYCOUNT(IPAddress)) == nullptr)
+			{
+				evutil_closesocket(a_Socket);
+				return;
+			}
 			Port = ntohs(sin->sin_port);
 			break;
 		}
 		case AF_INET6:
 		{
+			if (a_Len < static_cast<int>(sizeof(sockaddr_in6)))
+			{
+				evutil_closesocket(a_Socket);
+				return;
+			}
 			sockaddr_in6 * sin6 = reinterpret_cast<sockaddr_in6 *>(a_Addr);
-			evutil_inet_ntop(AF_INET6, &(sin6->sin6_addr), IPAddress, ARRAYCOUNT(IPAddress));
+			if (evutil_inet_ntop(AF_INET6, &(sin6->sin6_addr), IPAddress, ARRAYCOUNT(IPAddress)) == nullptr)
+			{
+				evutil_closesocket(a_Socket);
+				return;
+			}
 			Port = ntohs(sin6->sin6_port);
 			break;
+		}
+		default:
+		{
+			evutil_closesocket(a_Socket);
+			return;
 		}
 	}
 
@@ -332,7 +389,7 @@ void cServerHandleImpl::Callback(evconnlistener * a_Listener, evutil_socket_t a_
 	setsockopt(a_Socket, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char *>(&one), sizeof(one));
 
 	// Create a new cTCPLink for the incoming connection:
-	cTCPLinkImplPtr Link = std::make_shared<cTCPLinkImpl>(a_Socket, LinkCallbacks, Self->m_SelfPtr, a_Addr, static_cast<socklen_t>(a_Len));
+	cTCPLinkImplPtr Link = std::make_shared<cTCPLinkImpl>(a_Socket, LinkCallbacks, SelfPtr, a_Addr, static_cast<socklen_t>(a_Len));
 	{
 		cCSLock Lock(Self->m_CS);
 		Self->m_Connections.push_back(Link);

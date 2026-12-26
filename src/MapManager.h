@@ -60,7 +60,7 @@ private:
 
 	cCriticalSection m_CS;
 
-	cMapList m_MapData;
+	cMapList m_MapData TSA_GUARDED_BY(m_CS);
 
 	cWorld * m_World;
 

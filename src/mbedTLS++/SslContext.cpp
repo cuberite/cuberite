@@ -6,6 +6,10 @@
 #include "Globals.h"
 #include "../mbedTLS++/SslContext.h"
 #include "../mbedTLS++/SslConfig.h"
+#include <mutex>
+#if defined(MBEDTLS_PSA_CRYPTO_C)
+	#include "psa/crypto.h"
+#endif
 
 
 
@@ -15,6 +19,29 @@ cSslContext::cSslContext(void) :
 	m_IsValid(false),
 	m_HasHandshaken(false)
 {
+	#if defined(MBEDTLS_PSA_CRYPTO_C)
+		struct sPsaInitState
+		{
+			std::mutex Mutex;
+			bool Initialized = false;
+		};
+		static auto * State = new sPsaInitState();
+		{
+			std::lock_guard<std::mutex> Guard(State->Mutex);
+			if (!State->Initialized)
+			{
+				const psa_status_t Status = psa_crypto_init();
+				if (Status == PSA_SUCCESS)
+				{
+					State->Initialized = true;
+				}
+				else
+				{
+					LOGERROR("cSslContext: psa_crypto_init() failed with status %d", static_cast<int>(Status));
+				}
+			}
+		}
+	#endif
 	mbedtls_ssl_init(&m_Ssl);
 }
 
@@ -85,7 +112,8 @@ int cSslContext::Initialize(bool a_IsClient)
 void cSslContext::SetExpectedPeerName(const std::string_view a_ExpectedPeerName)
 {
 	ASSERT(m_IsValid);  // Call Initialize() first
-	mbedtls_ssl_set_hostname(&m_Ssl, a_ExpectedPeerName.data());
+	const AString PeerName(a_ExpectedPeerName);
+	mbedtls_ssl_set_hostname(&m_Ssl, PeerName.c_str());
 }
 
 

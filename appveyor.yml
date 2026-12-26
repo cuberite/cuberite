@@ -35,7 +35,7 @@ pull_requests:
   do_not_increment_build_number: true
 
 install:
-- git submodule update --init
+- git submodule update --init --recursive
 - if not exist "%BUILD_DIR%" mkdir "%BUILD_DIR%"
 - cd "%BUILD_DIR%"
 
@@ -50,7 +50,7 @@ for:
 
   before_build:
   # TODO: re-add -DSELF_TEST=YES -DBUILD_TOOLS=YES once PCH for tools enabled (too slow otherwise)
-  - cmake -G "Visual Studio 17 2022" -DSELF_TEST=No -DBUILD_TOOLS=No ..
+  - cmake -G "Visual Studio 17 2022" -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DSELF_TEST=No -DBUILD_TOOLS=No ..
 
 ################################
 # Windows 32-bit release build #
@@ -61,7 +61,7 @@ for:
       - job_name: Windows-x86
 
   before_build:
-  - cmake -G "Visual Studio 17 2022" -A "Win32" ..
+  - cmake -G "Visual Studio 17 2022" -A "Win32" -DCMAKE_POLICY_VERSION_MINIMUM=3.5 ..
 
 ################################
 # Windows 64-bit release build #
@@ -72,7 +72,7 @@ for:
       - job_name: Windows-x64
 
   before_build:
-  - cmake -G "Visual Studio 17 2022" -A "x64" ..
+  - cmake -G "Visual Studio 17 2022" -A "x64" -DCMAKE_POLICY_VERSION_MINIMUM=3.5 ..
 
 ###########################################
 # Cache for speeding up subsequent builds #

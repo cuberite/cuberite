@@ -121,6 +121,7 @@ cPlayer::cPlayer(const std::shared_ptr<cClientHandle> & a_Client) :
 	m_EnderChestContents(9, 3),
 	m_DefaultWorldPath(cRoot::Get()->GetDefaultWorld()->GetDataPath()),
 	m_ClientHandle(a_Client),
+	m_PlayerName(a_Client->GetUsername()),
 	m_NormalMaxSpeed(1.0),
 	m_SprintingMaxSpeed(1.3),
 	m_FlyingMaxSpeed(1.0),
@@ -459,7 +460,7 @@ bool cPlayer::IsInBed(void) const
 
 bool cPlayer::IsLeftHanded() const
 {
-	return m_IsLeftHanded;
+	return m_IsLeftHanded.load(std::memory_order_relaxed);
 }
 
 
@@ -570,7 +571,16 @@ void cPlayer::ClearInventoryPaintSlots(void)
 
 void cPlayer::AddInventoryPaintSlot(int a_SlotNum)
 {
-	// Add a slot to the list for inventory painting. Used by cWindow only
+	// Add a slot to the list for inventory painting (deduplicated and bounded). Used by cWindow only
+	static constexpr size_t MaxPaintSlots = 128;
+	if (m_InventoryPaintSlots.size() >= MaxPaintSlots)
+	{
+		return;
+	}
+	if (std::find(m_InventoryPaintSlots.begin(), m_InventoryPaintSlots.end(), a_SlotNum) != m_InventoryPaintSlots.end())
+	{
+		return;
+	}
 	m_InventoryPaintSlots.push_back(a_SlotNum);
 }
 
@@ -718,7 +728,7 @@ void cPlayer::SetFlying(const bool a_ShouldFly)
 
 void cPlayer::SetLeftHanded(const bool a_IsLeftHanded)
 {
-	m_IsLeftHanded = a_IsLeftHanded;
+	m_IsLeftHanded.store(a_IsLeftHanded, std::memory_order_relaxed);
 	m_World->BroadcastEntityMetadata(*this);
 }
 
@@ -1305,7 +1315,7 @@ void cPlayer::SendAboveActionBarMessage(const cCompositeChat & a_Message)
 
 const AString & cPlayer::GetName(void) const
 {
-	return m_ClientHandle->GetUsername();
+	return m_PlayerName;
 }
 
 
@@ -1496,6 +1506,10 @@ void cPlayer::SpectateEntity(cEntity * a_Target)
 		return;
 	}
 
+	if (m_Spectating != nullptr)
+	{
+		m_Spectating->OnLoseSpectator(*this);
+	}
 	m_Spectating = a_Target;
 	a_Target->OnAcquireSpectator(*this);
 	m_ClientHandle->SendCameraSetTo(*a_Target);
@@ -1736,7 +1750,7 @@ void cPlayer::TossEquippedItem(char a_Amount)
 			NewAmount = GetInventory().GetEquippedItem().m_ItemCount;  // Drop only what's there
 		}
 
-		GetInventory().GetHotbarGrid().ChangeSlotCount(GetInventory().GetEquippedSlotNum() /* Returns hotbar subslot, which HotbarGrid takes */, -a_Amount);
+		GetInventory().GetHotbarGrid().ChangeSlotCount(GetInventory().GetEquippedSlotNum() /* Returns hotbar subslot, which HotbarGrid takes */, static_cast<char>(-a_Amount));
 
 		DroppedItem.m_ItemCount = NewAmount;
 		Drops.push_back(DroppedItem);
@@ -1835,8 +1849,13 @@ void cPlayer::LoadFromDisk()
 		// This is a new player whom we haven't seen yet with no save file, let them have the defaults:
 		LOG("Player \"%s\" (%s) save or statistics file not found, resetting to defaults", GetName().c_str(), UUID.ToShortString().c_str());
 	}
+	catch (const Json::Exception & Oops)
+	{
+		throw std::runtime_error(Oops.what());
+	}
 
-	m_CurrentWorldName = Root.get("world", cRoot::Get()->GetDefaultWorld()->GetName()).asString();
+	const auto & WorldVal = Root["world"];
+	m_CurrentWorldName = WorldVal.isString() ? WorldVal.asString() : cRoot::Get()->GetDefaultWorld()->GetName();
 	m_World = cRoot::Get()->GetWorld(m_CurrentWorldName);
 
 	if (const auto & PlayerPosition = Root["position"]; PlayerPosition.size() == 3)
@@ -1897,7 +1916,8 @@ void cPlayer::LoadFromDisk()
 	m_RespawnPosition.y = Root.get("SpawnY", m_World->GetSpawnY()).asInt();
 	m_RespawnPosition.z = Root.get("SpawnZ", m_World->GetSpawnZ()).asInt();
 	m_IsRespawnPointForced = Root.get("SpawnForced", true).asBool();
-	m_SpawnWorldName = Root.get("SpawnWorld", m_World->GetName()).asString();
+	const auto & SpawnWorldVal = Root["SpawnWorld"];
+	m_SpawnWorldName = SpawnWorldVal.isString() ? SpawnWorldVal.asString() : m_World->GetName();
 
 	FLOGD("Player \"{0}\" with save file \"{1}\" is spawning at {2:.2f} in world \"{3}\"",
 		GetName(), FileName, GetPosition(), m_World->GetName()
@@ -1971,7 +1991,10 @@ void cPlayer::SaveToDisk()
 	for (auto KnownRecipe : m_KnownRecipes)
 	{
 		auto Recipe = cRoot::Get()->GetCraftingRecipes()->GetRecipeById(KnownRecipe);
-		JSON_KnownRecipes.append(Recipe->m_RecipeName);
+		if (Recipe != nullptr)
+		{
+			JSON_KnownRecipes.append(Recipe->m_RecipeName);
+		}
 	}
 
 	Json::Value root;
@@ -2510,7 +2533,7 @@ bool cPlayer::PlaceBlocks(const std::initializer_list<sSetBlock> a_Blocks)
 
 void cPlayer::SetSkinParts(int a_Parts)
 {
-	m_SkinParts = a_Parts & spMask;
+	m_SkinParts.store(a_Parts & spMask, std::memory_order_relaxed);
 	m_World->BroadcastEntityMetadata(*this, m_ClientHandle.get());
 }
 

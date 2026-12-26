@@ -99,6 +99,10 @@ Compression::Result Compression::Compressor::Compress(const void * const Input, 
 			return { std::move(Dynamic), BytesWrittenOut };
 		}
 
+		if (DynamicCapacity > (std::numeric_limits<size_t>::max() / 2))
+		{
+			throw std::bad_alloc();
+		}
 		DynamicCapacity *= 2;
 	}
 }
@@ -200,7 +204,9 @@ Compression::Result Compression::Extractor::Extract(const ContiguousByteBufferVi
 		}
 	}
 
-	// No it doesn't. Allocate space on the heap to write the compression result, increasing in powers of 2.
+	// No it doesn't. Allocate space on the heap to write the extraction result, increasing in powers of 2
+	// up to a hard cap to prevent zip-bomb OOM DoS and size_t overflow.
+	static constexpr size_t MaxExtractCapacity = 64 MiB;
 
 	auto DynamicCapacity = Result::StaticCapacity * 2;
 	while (true)
@@ -213,6 +219,10 @@ Compression::Result Compression::Extractor::Extract(const ContiguousByteBufferVi
 			case libdeflate_result::LIBDEFLATE_SUCCESS: return { std::move(Dynamic), BytesWrittenOut };
 			case libdeflate_result::LIBDEFLATE_INSUFFICIENT_SPACE:
 			{
+				if (DynamicCapacity >= MaxExtractCapacity)
+				{
+					throw std::runtime_error("Extracted data exceeds maximum allowed size.");
+				}
 				DynamicCapacity *= 2;
 				continue;
 			}
@@ -228,6 +238,13 @@ Compression::Result Compression::Extractor::Extract(const ContiguousByteBufferVi
 template <auto Algorithm>
 Compression::Result Compression::Extractor::Extract(const ContiguousByteBufferView Input, size_t UncompressedSize)
 {
+	// Guard against zip-bomb OOM DoS from untrusted or plugin-supplied expected lengths:
+	static constexpr size_t MaxExtractCapacity = 64 * 1024 * 1024;  // 64 MiB
+	if (UncompressedSize > MaxExtractCapacity)
+	{
+		throw std::runtime_error("Requested decompression size exceeds safety limit.");
+	}
+
 	// Here we have the expected size after extraction, so directly use a suitable buffer size:
 	if (UncompressedSize <= Result::StaticCapacity)
 	{

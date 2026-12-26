@@ -1,0 +1,188 @@
+rules:
+  - id: cuberite-no-finite-math-only
+    message: >
+      Do not enable -ffinite-math-only or -Ofast (and always pair -ffast-math with -fno-finite-math-only).
+      Enabling -ffinite-math-only causes Clang/LLVM to attach nofpclass(nan inf) and silently
+      optimize away std::isfinite() and raw IEEE-754 NaN/Inf validation on untrusted network data.
+    languages: [generic]
+    severity: ERROR
+    paths:
+      include:
+        - CMakeLists.txt
+        - SetFlags.cmake
+        - CMake/**
+        - Tools/**/CMakeLists.txt
+    patterns:
+      - pattern-regex: '(^|[\s"])(-ffinite-math-only|-Ofast)([\s"]|$)'
+
+  - id: cuberite-no-unsafe-localtime
+    message: >
+      Do not call non-thread-safe localtime()/gmtime()/ctime()/asctime() in multithreaded server code.
+      Use localtime_r() / gmtime_r() (POSIX) or localtime_s() / gmtime_s() (Windows) instead.
+    languages: [cpp]
+    severity: ERROR
+    paths:
+      include:
+        - src/**
+        - Tools/**
+      exclude:
+        - src/Bindings/Bindings.cpp
+    pattern-either:
+      - pattern: localtime($X)
+      - pattern: std::localtime($X)
+      - pattern: gmtime($X)
+      - pattern: std::gmtime($X)
+      - pattern: asctime($X)
+      - pattern: ctime($X)
+
+  - id: cuberite-no-raw-ctype-predicates
+    message: >
+      Passing a signed char directly to <cctype> functions (isspace/isprint/isdigit/isalpha/isalnum/tolower/toupper)
+      is Undefined Behavior when bytes >= 0x80 are encountered (-fsigned-char).
+      Cast the argument to static_cast<unsigned char>(...) first.
+    languages: [cpp]
+    severity: ERROR
+    paths:
+      include:
+        - src/**
+      exclude:
+        - src/Bindings/Bindings.cpp
+    pattern-either:
+      - pattern: std::remove_if($A, $B, isspace)
+      - pattern: std::remove_if($A, $B, std::isspace)
+      - pattern: std::find_if($A, $B, isspace)
+      - pattern: std::find_if($A, $B, isprint)
+      - patterns:
+          - pattern-either:
+              - pattern: isspace($X)
+              - pattern: std::isspace($X)
+              - pattern: isprint($X)
+              - pattern: std::isprint($X)
+              - pattern: isdigit($X)
+              - pattern: std::isdigit($X)
+              - pattern: isalpha($X)
+              - pattern: std::isalpha($X)
+              - pattern: isalnum($X)
+              - pattern: std::isalnum($X)
+              - pattern: tolower($X)
+              - pattern: std::tolower($X)
+              - pattern: toupper($X)
+              - pattern: std::toupper($X)
+          - pattern-not: $FN(static_cast<unsigned char>(...))
+          - pattern-not: $FN((unsigned char)...)
+
+  - id: cuberite-no-verify-protocol-writes
+    message: >
+      Do not wrap outbound network buffer writes in VERIFY(); oversized or untrusted inputs can
+      trigger Release-mode SIGABRT (see GH #5640). Track overflow gracefully instead.
+    languages: [cpp]
+    severity: ERROR
+    paths:
+      include:
+        - src/Protocol/**
+        - src/HTTP/**
+    pattern-either:
+      - pattern: VERIFY(m_Out.$METHOD(...))
+      - pattern: VERIFY(m_OutPacketBuffer.$METHOD(...))
+
+  - id: cuberite-no-unchecked-json-get-asstring
+    message: >
+      Avoid calling .get(...).asString() on untrusted JSON without verifying isObject()/isString();
+      JsonCpp throws uncaught Json::LogicError when a field is an object or array.
+    languages: [cpp]
+    severity: ERROR
+    paths:
+      include:
+        - src/**
+      exclude:
+        - src/Bindings/Bindings.cpp
+    pattern: $JSON.get($KEY, $DEFAULT).asString()
+
+  - id: cuberite-mt-unsafe-socket-strerror
+    message: >
+      evutil_socket_error_to_string() wraps strerror() on Linux, which is not thread-safe across
+      concurrent network threads. Consider migrating to a strerror_r() helper.
+    languages: [cpp]
+    severity: WARNING
+    paths:
+      include:
+        - src/OSSupport/**
+    pattern: evutil_socket_error_to_string($ERR)
+
+  - id: cuberite-no-unchecked-map-find
+    message: >
+      Do not dereference .find(...)->second directly without checking the iterator against .end().
+      If the key is absent, dereferencing end() is Undefined Behavior / crash.
+    languages: [cpp]
+    severity: ERROR
+    paths:
+      include:
+        - src/**
+      exclude:
+        - src/Bindings/Bindings.cpp
+    pattern: $MAP.find($KEY)->second
+
+  - id: cuberite-no-inverted-mbedtls-parse
+    message: >
+      mbedTLS++ Parse/ParsePublic/ParsePrivate return 0 on success (non-zero on error).
+      Do not negate the return value with '!'; compare explicitly against 0 (e.g. res != 0).
+    languages: [cpp]
+    severity: ERROR
+    paths:
+      include:
+        - src/**
+      exclude:
+        - src/Bindings/Bindings.cpp
+    pattern-either:
+      - pattern: "!$OBJ->Parse($DATA, $SIZE)"
+      - pattern: "!$OBJ->ParsePublic($DATA, $SIZE)"
+      - pattern: "!$OBJ->ParsePrivate($DATA, $SIZE, $PASS)"
+      - pattern: "!$OBJ.Parse($DATA, $SIZE)"
+      - pattern: "!$OBJ.ParsePublic($DATA, $SIZE)"
+      - pattern: "!$OBJ.ParsePrivate($DATA, $SIZE, $PASS)"
+
+  - id: cuberite-no-mutable-function-static-init
+    message: >
+      Do not use a mutable function-local 'static bool ... = false;' lazy-init flag in multithreaded
+      server code (unsynchronized data race). Use C++11 thread-safe 'static const' initialization or
+      std::call_once instead.
+    languages: [cpp]
+    severity: ERROR
+    paths:
+      include:
+        - src/**/*.cpp
+      exclude:
+        - src/Bindings/Bindings.cpp
+    pattern: static bool $FLAG = false;
+
+  - id: cuberite-no-csunlock
+    message: >
+      Do not use cCSUnlock: Clang Thread Safety Analysis cannot model reverse-scoped unlockers,
+      creating a silent blind spot. Use explicit Lock.Unlock() / Lock.Lock() instead.
+    languages: [cpp]
+    severity: ERROR
+    paths:
+      include:
+        - src/**
+      exclude:
+        - src/OSSupport/CriticalSection.h
+        - src/OSSupport/CriticalSection.cpp
+        - src/Bindings/Bindings.cpp
+    pattern: cCSUnlock $VAR($LOCK);
+
+  - id: cuberite-no-ssl-verify-none
+    message: >
+      Do not disable TLS certificate verification (eSslAuthMode::None / MBEDTLS_SSL_VERIFY_NONE)
+      in client code. Configure trusted root CAs and use eSslAuthMode::Required.
+    languages: [cpp]
+    severity: ERROR
+    paths:
+      include:
+        - src/**
+      exclude:
+        - src/mbedTLS++/SslConfig.h
+        - src/mbedTLS++/SslConfig.cpp
+        - src/Bindings/Bindings.cpp
+    pattern-either:
+      - pattern: eSslAuthMode::None
+      - pattern: MBEDTLS_SSL_VERIFY_NONE

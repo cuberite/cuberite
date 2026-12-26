@@ -12,6 +12,7 @@
 #pragma once
 
 #include "Network.h"
+#include "CriticalSection.h"
 #include <event2/event.h>
 #include <event2/bufferevent.h>
 #include "../mbedTLS++/SslContext.h"
@@ -97,14 +98,28 @@ protected:
 	{
 		cTCPLinkImpl & m_Link;
 
+		/** Serializes all mbedTLS operations and buffer mutations across caller and libevent threads.
+		Always released before invoking user callbacks (OnTlsHandshakeCompleted, ReceivedCleartextData). */
+		mutable cCriticalSection m_CSTls;
+
 		/** Buffer for storing the incoming encrypted data until it is requested by the SSL decryptor. */
-		AString m_EncryptedData;
+		AString m_EncryptedData TSA_GUARDED_BY(m_CSTls);
 
 		/** Buffer for storing the outgoing cleartext data until the link has finished handshaking. */
-		AString m_CleartextData;
+		AString m_CleartextData TSA_GUARDED_BY(m_CSTls);
 
 		/** Shared ownership of self, so that this object can keep itself alive for as long as it needs. */
-		cLinkTlsContextWPtr m_Self;
+		cLinkTlsContextWPtr m_Self TSA_GUARDED_BY(m_CSTls);
+
+		/** Tracks handshake callback ordering so FlushBuffers() / Send() cannot deliver cleartext
+		before OnTlsHandshakeCompleted() has finished executing outside m_CSTls. */
+		enum class eHandshakeState
+		{
+			Handshaking,
+			NotifyingHandshake,
+			Ready
+		};
+		eHandshakeState m_HandshakeState TSA_GUARDED_BY(m_CSTls) = eHandshakeState::Handshaking;
 
 	public:
 		cLinkTlsContext(cTCPLinkImpl & a_Link);
@@ -114,6 +129,9 @@ protected:
 
 		/** Removes the self ownership so that we can detect the SSL closure. */
 		void ResetSelf(void);
+
+		/** Sends TLS close_notify and detaches self-reference under m_CSTls. */
+		void ShutdownAndDetach(void);
 
 		/** Stores the specified block of data into the buffer of the data to be decrypted (incoming from remote).
 		Also flushes the SSL buffers by attempting to read any data through the SSL context. */
@@ -126,8 +144,16 @@ protected:
 		void TryFinishHandshaking(void);
 
 		/** Sends the specified cleartext data over the SSL to the remote peer.
-		If the handshake hasn't been completed yet, queues the data for sending when it completes. */
-		void Send(const void * a_Data, size_t a_Length);
+		If the handshake hasn't been completed yet, queues the data for sending when it completes.
+		Returns false on a fatal TLS write error. */
+		bool Send(const void * a_Data, size_t a_Length);
+
+		/** Writes as many bytes as possible over the SSL context, looping over partial TLS record writes.
+		Sets a_IsFatalError to true if WritePlain() returns a fatal error (neither WANT_READ nor WANT_WRITE). */
+		size_t WriteAllPlain(const void * a_Data, size_t a_Length, bool & a_IsFatalError) TSA_REQUIRES(m_CSTls);
+
+		/** Attempts to flush any queued outgoing cleartext bytes once handshaken. */
+		bool FlushPendingCleartext(void) TSA_REQUIRES(m_CSTls);
 
 		// cSslContext overrides:
 		virtual int ReceiveEncrypted(unsigned char * a_Buffer, size_t a_NumBytes) override;
@@ -168,18 +194,23 @@ protected:
 	/** The port of the remote endpoint. Valid only after the socket has been connected. */
 	UInt16 m_RemotePort;
 
+	/** Leaf mutex protecting m_Self and m_TlsContext pointer swaps across caller and libevent threads.
+	Never held while invoking callbacks or TLS operations. */
+	mutable cCriticalSection m_CS;
+
 	/** SharedPtr to self, used to keep this object alive as long as the callbacks are coming.
 	Initialized in Enable(), cleared in Close() and EventCallback(RemoteClosed). */
-	cTCPLinkImplPtr m_Self;
+	cTCPLinkImplPtr m_Self TSA_GUARDED_BY(m_CS);
 
 	/** If true, Shutdown() has been called and is in queue.
 	No more data is allowed to be sent via Send() and after all the currently buffered
-	data is sent to the OS TCP stack, the socket gets shut down. */
-	bool m_ShouldShutdown;
+	data is sent to the OS TCP stack, the socket gets shut down.
+	Accessed concurrently from caller threads (Send and Shutdown) and the LibEvent thread (WriteCallback). */
+	std::atomic<bool> m_ShouldShutdown;
 
 	/** The SSL context used for encryption, if this link uses SSL.
 	If valid, the link uses encryption through this context. */
-	cLinkTlsContextPtr m_TlsContext;
+	cLinkTlsContextPtr m_TlsContext TSA_GUARDED_BY(m_CS);
 
 
 	/** Creates a new link to be queued to connect to a specified host:port.

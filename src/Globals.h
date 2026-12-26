@@ -110,9 +110,11 @@
 // CRT stuff:
 #include <cassert>
 #include <cstdio>
+#include <cstring>
 #include <cmath>
 #include <cstdarg>
 #include <cstddef>
+#include <functional>
 
 
 
@@ -206,7 +208,7 @@ template class SizeChecker<UInt8, 1>;
 		std::string_view a_Format, eLogLevel, fmt::printf_args a_ArgList
 	)
 	{
-		fmt::vprintf(a_Format, a_ArgList);
+		fmt::vfprintf(stdout, fmt::string_view(a_Format.data(), a_Format.size()), a_ArgList);
 		putchar('\n');
 		fflush(stdout);
 	}
@@ -234,8 +236,12 @@ template class SizeChecker<UInt8, 1>;
 #define KiB * 1024
 #define MiB * 1024 * 1024
 
-/** Faster than (int)floorf((float)x / (float)div) */
-#define FAST_FLOOR_DIV(x, div) (((x) - (((x) < 0) ? ((div) - 1) : 0)) / (div))
+/** Faster than (int)floorf((float)x / (float)div), without signed overflow on INT_MIN or double-evaluation of x */
+inline constexpr int FastFloorDivImpl(int a_X, int a_Div)
+{
+	return (a_X < 0) ? (((a_X + 1) / a_Div) - 1) : (a_X / a_Div);
+}
+#define FAST_FLOOR_DIV(x, div) FastFloorDivImpl((x), (div))
 
 // Own version of ASSERT() that plays nicely with the testing framework
 #ifdef TEST_GLOBALS

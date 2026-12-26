@@ -146,8 +146,12 @@ namespace RedstoneWireHandler
 				// This function is called during chunk load (through AddBlock). Attempt to tell it its new state:
 				if ((NeighbourChunk != &a_Chunk) && (LateralBlock == E_BLOCK_REDSTONE_WIRE))
 				{
-					auto & NeighbourBlock = DataForChunk(*NeighbourChunk).WireStates.find(Adjacent)->second;
-					SetDirectionState(-Offset, NeighbourBlock, TemporaryDirection::Side);
+					auto & NeighbourStates = DataForChunk(*NeighbourChunk).WireStates;
+					auto NeighbourItr = NeighbourStates.find(Adjacent);
+					if (NeighbourItr != NeighbourStates.end())
+					{
+						SetDirectionState(-Offset, NeighbourItr->second, TemporaryDirection::Side);
+					}
 				}
 
 				continue;
@@ -163,8 +167,12 @@ namespace RedstoneWireHandler
 
 				if (NeighbourChunk != &a_Chunk)
 				{
-					auto & NeighbourBlock = DataForChunk(*NeighbourChunk).WireStates.find(Adjacent + OffsetYP)->second;
-					SetDirectionState(-Offset, NeighbourBlock, TemporaryDirection::Side);
+					auto & NeighbourStates = DataForChunk(*NeighbourChunk).WireStates;
+					auto NeighbourItr = NeighbourStates.find(Adjacent + OffsetYP);
+					if (NeighbourItr != NeighbourStates.end())
+					{
+						SetDirectionState(-Offset, NeighbourItr->second, TemporaryDirection::Side);
+					}
 				}
 
 				continue;
@@ -181,8 +189,12 @@ namespace RedstoneWireHandler
 
 				if (NeighbourChunk != &a_Chunk)
 				{
-					auto & NeighbourBlock = DataForChunk(*NeighbourChunk).WireStates.find(Adjacent + OffsetYM)->second;
-					SetDirectionState(-Offset, NeighbourBlock, TemporaryDirection::Up);
+					auto & NeighbourStates = DataForChunk(*NeighbourChunk).WireStates;
+					auto NeighbourItr = NeighbourStates.find(Adjacent + OffsetYM);
+					if (NeighbourItr != NeighbourStates.end())
+					{
+						SetDirectionState(-Offset, NeighbourItr->second, TemporaryDirection::Up);
+					}
 				}
 			}
 		}
@@ -227,7 +239,12 @@ namespace RedstoneWireHandler
 		}
 
 		const auto & Data = DataForChunk(a_Chunk);
-		const auto Block = Data.WireStates.find(a_Position)->second;
+		const auto itr = Data.WireStates.find(a_Position);
+		if (itr == Data.WireStates.end())
+		{
+			return 0;
+		}
+		const auto Block = itr->second;
 
 		DoWithDirectionState(QueryOffset, Block, [a_QueryBlockType, &Power](const auto Left, const auto Front, const auto Right)
 		{
@@ -295,7 +312,12 @@ namespace RedstoneWireHandler
 		Callback(a_Position + OffsetYM);
 
 		const auto & Data = DataForChunk(a_Chunk);
-		const auto Block = Data.WireStates.find(a_Position)->second;
+		const auto itr = Data.WireStates.find(a_Position);
+		if (itr == Data.WireStates.end())
+		{
+			return;
+		}
+		const auto Block = itr->second;
 
 		// Figure out, based on our pre-computed block, where we connect to:
 		for (const auto & Offset : RelativeLaterals)

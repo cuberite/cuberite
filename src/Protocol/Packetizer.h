@@ -61,98 +61,141 @@ class cPacketizer
 public:
 	/** Starts serializing a new packet into the protocol's m_OutPacketBuffer.
 	Locks the protocol's m_CSPacket to avoid multithreading issues. */
-	cPacketizer(cProtocol & a_Protocol, cProtocol::ePacketType a_PacketType) :
+	cPacketizer(cProtocol & a_Protocol, cProtocol::ePacketType a_PacketType) TSA_NO_THREAD_SAFETY_ANALYSIS :
 		m_Protocol(a_Protocol),
-		m_Out(a_Protocol.m_OutPacketBuffer),
 		m_Lock(a_Protocol.m_CSPacket),
-		m_PacketType(a_PacketType)  // Used for logging purposes
+		m_Out(a_Protocol.m_OutPacketBuffer),
+		m_PacketType(a_PacketType),  // Used for logging purposes
+		m_HasOverflowed(false)
 	{
-		m_Out.WriteVarInt32(m_Protocol.GetPacketID(a_PacketType));
+		CheckWrite(m_Out.WriteVarInt32(m_Protocol.GetPacketID(a_PacketType)));
 	}
 
 	/** Sends the packet via the contained protocol's SendPacket() function. */
-	~cPacketizer();
+	~cPacketizer() TSA_NO_THREAD_SAFETY_ANALYSIS;
 
 	inline void WriteBool(bool a_Value)
 	{
-		VERIFY(m_Out.WriteBool(a_Value));
+		if (!m_HasOverflowed)
+		{
+			CheckWrite(m_Out.WriteBool(a_Value));
+		}
 	}
 
 	inline void WriteBEUInt8(UInt8 a_Value)
 	{
-		VERIFY(m_Out.WriteBEUInt8(a_Value));
+		if (!m_HasOverflowed)
+		{
+			CheckWrite(m_Out.WriteBEUInt8(a_Value));
+		}
 	}
 
 
 	inline void WriteBEInt8(Int8 a_Value)
 	{
-		VERIFY(m_Out.WriteBEInt8(a_Value));
+		if (!m_HasOverflowed)
+		{
+			CheckWrite(m_Out.WriteBEInt8(a_Value));
+		}
 	}
 
 
 	inline void WriteBEInt16(Int16 a_Value)
 	{
-		VERIFY(m_Out.WriteBEInt16(a_Value));
+		if (!m_HasOverflowed)
+		{
+			CheckWrite(m_Out.WriteBEInt16(a_Value));
+		}
 	}
 
 
 	inline void WriteBEUInt16(UInt16 a_Value)
 	{
-		VERIFY(m_Out.WriteBEUInt16(a_Value));
+		if (!m_HasOverflowed)
+		{
+			CheckWrite(m_Out.WriteBEUInt16(a_Value));
+		}
 	}
 
 
 	inline void WriteBEInt32(Int32 a_Value)
 	{
-		VERIFY(m_Out.WriteBEInt32(a_Value));
+		if (!m_HasOverflowed)
+		{
+			CheckWrite(m_Out.WriteBEInt32(a_Value));
+		}
 	}
 
 
 	inline void WriteBEUInt32(UInt32 a_Value)
 	{
-		VERIFY(m_Out.WriteBEUInt32(a_Value));
+		if (!m_HasOverflowed)
+		{
+			CheckWrite(m_Out.WriteBEUInt32(a_Value));
+		}
 	}
 
 
 	inline void WriteBEInt64(Int64 a_Value)
 	{
-		VERIFY(m_Out.WriteBEInt64(a_Value));
+		if (!m_HasOverflowed)
+		{
+			CheckWrite(m_Out.WriteBEInt64(a_Value));
+		}
 	}
 
 
 	inline void WriteBEUInt64(UInt64 a_Value)
 	{
-		VERIFY(m_Out.WriteBEUInt64(a_Value));
+		if (!m_HasOverflowed)
+		{
+			CheckWrite(m_Out.WriteBEUInt64(a_Value));
+		}
 	}
 
 
 	inline void WriteBEFloat(float a_Value)
 	{
-		VERIFY(m_Out.WriteBEFloat(a_Value));
+		if (!m_HasOverflowed)
+		{
+			CheckWrite(m_Out.WriteBEFloat(a_Value));
+		}
 	}
 
 
 	inline void WriteBEDouble(double a_Value)
 	{
-		VERIFY(m_Out.WriteBEDouble(a_Value));
+		if (!m_HasOverflowed)
+		{
+			CheckWrite(m_Out.WriteBEDouble(a_Value));
+		}
 	}
 
 
 	inline void WriteVarInt32(UInt32 a_Value)
 	{
-		VERIFY(m_Out.WriteVarInt32(a_Value));
+		if (!m_HasOverflowed)
+		{
+			CheckWrite(m_Out.WriteVarInt32(a_Value));
+		}
 	}
 
 
 	inline void WriteString(const AString & a_Value)
 	{
-		VERIFY(m_Out.WriteVarUTF8String(a_Value));
+		if (!m_HasOverflowed)
+		{
+			CheckWrite(m_Out.WriteVarUTF8String(a_Value));
+		}
 	}
 
 
 	inline void WriteBuf(const ContiguousByteBufferView a_Data)
 	{
-		VERIFY(m_Out.Write(a_Data.data(), a_Data.size()));
+		if (!m_HasOverflowed)
+		{
+			CheckWrite(m_Out.Write(a_Data.data(), a_Data.size()));
+		}
 	}
 
 
@@ -160,28 +203,40 @@ public:
 	The three coordinates are written in XYZ order. */
 	inline void WriteXYZPosition64(int a_BlockX, int a_BlockY, int a_BlockZ)
 	{
-		VERIFY(m_Out.WriteXYZPosition64(a_BlockX, a_BlockY, a_BlockZ));
+		if (!m_HasOverflowed)
+		{
+			CheckWrite(m_Out.WriteXYZPosition64(a_BlockX, a_BlockY, a_BlockZ));
+		}
 	}
 
 	/** Writes the specified block position as a single encoded 64-bit BigEndian integer.
 	The three coordinates are written in XYZ order. */
 	inline void WriteXYZPosition64(const Vector3i a_Position)
 	{
-		VERIFY(m_Out.WriteXYZPosition64(a_Position.x, a_Position.y, a_Position.z));
+		if (!m_HasOverflowed)
+		{
+			CheckWrite(m_Out.WriteXYZPosition64(a_Position.x, a_Position.y, a_Position.z));
+		}
 	}
 
 	/** Writes the specified block position as a single encoded 64-bit BigEndian integer.
 	The three coordinates are written in XZY order, in 1.14+. */
 	inline void WriteXZYPosition64(int a_BlockX, int a_BlockY, int a_BlockZ)
 	{
-		VERIFY(m_Out.WriteXZYPosition64(a_BlockX, a_BlockY, a_BlockZ));
+		if (!m_HasOverflowed)
+		{
+			CheckWrite(m_Out.WriteXZYPosition64(a_BlockX, a_BlockY, a_BlockZ));
+		}
 	}
 
 	/** Writes the specified block position as a single encoded 64-bit BigEndian integer.
 	The three coordinates are written in XZY order, in 1.14+. */
 	inline void WriteXZYPosition64(const Vector3i a_Position)
 	{
-		VERIFY(m_Out.WriteXZYPosition64(a_Position.x, a_Position.y, a_Position.z));
+		if (!m_HasOverflowed)
+		{
+			CheckWrite(m_Out.WriteXZYPosition64(a_Position.x, a_Position.y, a_Position.z));
+		}
 	}
 
 	/** Writes the specified angle using a single byte. */
@@ -200,18 +255,35 @@ public:
 	static AString PacketTypeToStr(cProtocol::ePacketType a_PacketType);
 
 protected:
+	inline void CheckWrite(bool a_Success)
+	{
+		if (!a_Success && !m_HasOverflowed)
+		{
+			LOGWARNING(
+				"cPacketizer: Outgoing packet %s exceeded output buffer capacity, dropping packet",
+				PacketTypeToStr(m_PacketType).c_str()
+			);
+			m_HasOverflowed = true;
+		}
+	}
+
 	/** The protocol instance in which the packet is being constructed. */
 	cProtocol & m_Protocol;
+
+	/** The RAII lock preventing multithreaded access to the protocol buffer while constructing the packet.
+	Must be declared before m_Out so the lock is held before m_Out is bound and released after ~cPacketizer(). */
+	cCSLock m_Lock;
 
 	/** The protocol's buffer for the constructed packet data. */
 	cByteBuffer & m_Out;
 
-	/** The RAII lock preventing multithreaded access to the protocol buffer while constructing the packet. */
-	cCSLock m_Lock;
-
 	/** Type of the contained packet.
 	Used for logging purposes, the packet type is encoded into m_Out immediately in constructor. */
 	cProtocol::ePacketType m_PacketType;
+
+	/** Set to true if any write exceeded m_Out's capacity, causing the packet to be dropped cleanly
+	in the destructor instead of aborting the server (GH #5640, #4337, #4039). */
+	bool m_HasOverflowed;
 } ;
 
 

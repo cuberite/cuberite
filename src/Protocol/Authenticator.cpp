@@ -69,12 +69,12 @@ void cAuthenticator::ReadSettings(cSettingsRepositoryInterface & a_Settings)
 		if (!IsSuccessful)
 		{
 			LOGWARNING("%s %d: Supplied invalid URL for configuration value [Authentication: Server]: \"%s\", using default! Error: %s", __FUNCTION__, __LINE__, m_Server.c_str(), ErrorMessage.c_str());
-			m_Server = DEFAULT_AUTH_SERVER;
+			m_Server = AString("https://") + DEFAULT_AUTH_SERVER;
 		}
 	}
 
 	{
-		auto [IsSuccessful, ErrorMessage] = cUrlParser::Validate(m_Server);
+		auto [IsSuccessful, ErrorMessage] = cUrlParser::Validate(m_Server + m_Address);
 		if (!IsSuccessful)
 		{
 			LOGWARNING("%s %d: Supplied invalid URL for configuration value [Authentication: Address]: \"%s\", using default! Error: %s", __FUNCTION__, __LINE__, m_Address.c_str(), ErrorMessage.c_str());
@@ -139,8 +139,9 @@ void cAuthenticator::Execute(void)
 		cCSLock Lock(m_CS);
 		while (!m_ShouldTerminate && (m_Queue.size() == 0))
 		{
-			cCSUnlock Unlock(Lock);
+			Lock.Unlock();
 			m_QueueNonempty.Wait();
+			Lock.Lock();
 		}
 		if (m_ShouldTerminate)
 		{
@@ -182,8 +183,11 @@ bool cAuthenticator::AuthWithYggdrasil(AString & a_UserName, const AString & a_S
 	ReplaceURL(ActualAddress, "%USERNAME%", a_UserName);
 	ReplaceURL(ActualAddress, "%SERVERID%", a_ServerId);
 
-	// Create and send the HTTP request
-	auto [IsSuccessful, Response] = cUrlClient::BlockingGet(m_Server + ActualAddress);
+	// Create and send the HTTP request (pin Mojang trusted root CAs when connecting to the default Mojang server):
+	const auto Options = (m_Server == (AString("https://") + DEFAULT_AUTH_SERVER))
+		? MojangTrustedRootCAs::UrlClientOptions()
+		: AStringMap{};
+	auto [IsSuccessful, Response] = cUrlClient::BlockingGet(m_Server + ActualAddress, {}, {}, Options);
 	if (!IsSuccessful)
 	{
 		return false;
@@ -195,14 +199,16 @@ bool cAuthenticator::AuthWithYggdrasil(AString & a_UserName, const AString & a_S
 		return false;
 	}
 	Json::Value root;
-	if (!JsonUtils::ParseString(Response, root))
+	if (!JsonUtils::ParseString(Response, root) || !root.isObject())
 	{
 		LOGWARNING("%s: Cannot parse received data (authentication) to JSON!", __FUNCTION__);
 		return false;
 	}
-	a_UserName = root.get("name", "Unknown").asString();
+	const auto & NameVal = root["name"];
+	a_UserName = NameVal.isString() ? NameVal.asString() : "Unknown";
 	a_Properties = root["properties"];
-	if (!a_UUID.FromString(root.get("id", "").asString()))
+	const auto & IdVal = root["id"];
+	if (!IdVal.isString() || !a_UUID.FromString(IdVal.asString()))
 	{
 		LOGWARNING("%s: Received invalid UUID format", __FUNCTION__);
 		return false;
@@ -229,8 +235,11 @@ bool cAuthenticator::GetPlayerProperties(const AString & a_UUID, Json::Value & a
 {
 	LOGD("Trying to get properties for user %s", a_UUID.c_str());
 
-	// Create and send the HTTP request
-	auto [IsSuccessful, Response] = cUrlClient::BlockingGet(m_Server + ActualAddress);
+	// Create and send the HTTP request (pin Mojang trusted root CAs when connecting to the default Mojang server):
+	const auto Options = (m_Server == (AString("https://") + DEFAULT_AUTH_SERVER))
+		? MojangTrustedRootCAs::UrlClientOptions()
+		: AStringMap{};
+	auto [IsSuccessful, Response] = cUrlClient::BlockingGet(m_Server + ActualAddress, {}, {}, Options);
 	if (!IsSuccessful)
 	{
 		return false;

@@ -63,14 +63,29 @@ void cHostnameLookup::Callback(int a_ErrCode, addrinfo * a_Addr)
 
 	// Call the success handler for each entry received:
 	bool HasResolved = false;
-	addrinfo * OrigAddr = a_Addr;
+	struct sAddrInfoDeleter
+	{
+		void operator()(addrinfo * a_Ptr) const
+		{
+			freeaddrinfo(a_Ptr);
+		}
+	};
+	std::unique_ptr<addrinfo, sAddrInfoDeleter> AddrGuard(a_Addr);
 	for (;a_Addr != nullptr; a_Addr = a_Addr->ai_next)
 	{
-		char IP[128];
+		if (a_Addr->ai_addr == nullptr)
+		{
+			continue;
+		}
+		char IP[128] = {};
 		switch (a_Addr->ai_family)
 		{
 			case AF_INET:  // IPv4
 			{
+				if (a_Addr->ai_addrlen < sizeof(sockaddr_in))
+				{
+					continue;
+				}
 				sockaddr_in * sin = reinterpret_cast<sockaddr_in *>(a_Addr->ai_addr);
 				if (!m_Callbacks->OnNameResolvedV4(m_Hostname, sin))
 				{
@@ -78,11 +93,18 @@ void cHostnameLookup::Callback(int a_ErrCode, addrinfo * a_Addr)
 					HasResolved = true;
 					continue;
 				}
-				evutil_inet_ntop(AF_INET, &(sin->sin_addr), IP, sizeof(IP));
+				if (evutil_inet_ntop(AF_INET, &(sin->sin_addr), IP, sizeof(IP)) == nullptr)
+				{
+					continue;
+				}
 				break;
 			}
 			case AF_INET6:  // IPv6
 			{
+				if (a_Addr->ai_addrlen < sizeof(sockaddr_in6))
+				{
+					continue;
+				}
 				sockaddr_in6 * sin = reinterpret_cast<sockaddr_in6 *>(a_Addr->ai_addr);
 				if (!m_Callbacks->OnNameResolvedV6(m_Hostname, sin))
 				{
@@ -90,7 +112,10 @@ void cHostnameLookup::Callback(int a_ErrCode, addrinfo * a_Addr)
 					HasResolved = true;
 					continue;
 				}
-				evutil_inet_ntop(AF_INET6, &(sin->sin6_addr), IP, sizeof(IP));
+				if (evutil_inet_ntop(AF_INET6, &(sin->sin6_addr), IP, sizeof(IP)) == nullptr)
+				{
+					continue;
+				}
 				break;
 			}
 			default:
@@ -112,7 +137,6 @@ void cHostnameLookup::Callback(int a_ErrCode, addrinfo * a_Addr)
 	{
 		m_Callbacks->OnFinished();
 	}
-	freeaddrinfo(OrigAddr);
 }
 
 

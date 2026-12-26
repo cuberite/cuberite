@@ -55,7 +55,17 @@ public:
 cSha1Checksum::cSha1Checksum(void) :
 	m_DoesAcceptInput(true)
 {
+	mbedtls_sha1_init(&m_Sha1);
 	mbedtls_sha1_starts(&m_Sha1);
+}
+
+
+
+
+
+cSha1Checksum::~cSha1Checksum(void)
+{
+	mbedtls_sha1_free(&m_Sha1);
 }
 
 
@@ -111,7 +121,7 @@ void cSha1Checksum::DigestToJava(const Checksum & a_Digest, AString & a_Out)
 		bool carry = true;  // Add one to the whole number
 		for (int i = 19; i >= 0; i--)
 		{
-			Digest[i] = ~Digest[i];
+			Digest[i] = static_cast<Byte>(~Digest[i]);
 			if (carry)
 			{
 				carry = (Digest[i] == 0xff);

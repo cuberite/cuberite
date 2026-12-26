@@ -22,8 +22,9 @@ void cCriticalSection::Lock()
 {
 	m_Mutex.lock();
 
-	m_RecursionCount += 1;
-	m_OwningThreadID = std::this_thread::get_id();
+	// m_Mutex already serializes writers; relaxed store and load avoids LOCK XADD overhead on every lock:
+	m_OwningThreadID.store(std::this_thread::get_id(), std::memory_order_relaxed);
+	m_RecursionCount.store(m_RecursionCount.load(std::memory_order_relaxed) + 1, std::memory_order_relaxed);
 }
 
 
@@ -33,7 +34,7 @@ void cCriticalSection::Lock()
 void cCriticalSection::Unlock()
 {
 	ASSERT(IsLockedByCurrentThread());
-	m_RecursionCount -= 1;
+	m_RecursionCount.store(m_RecursionCount.load(std::memory_order_relaxed) - 1, std::memory_order_relaxed);
 
 	m_Mutex.unlock();
 }
@@ -44,7 +45,7 @@ void cCriticalSection::Unlock()
 
 bool cCriticalSection::IsLocked(void)
 {
-	return (m_RecursionCount > 0);
+	return (m_RecursionCount.load(std::memory_order_relaxed) > 0);
 }
 
 
@@ -53,7 +54,7 @@ bool cCriticalSection::IsLocked(void)
 
 bool cCriticalSection::IsLockedByCurrentThread(void)
 {
-	return ((m_RecursionCount > 0) && (m_OwningThreadID == std::this_thread::get_id()));
+	return ((m_RecursionCount.load(std::memory_order_relaxed) > 0) && (m_OwningThreadID.load(std::memory_order_relaxed) == std::this_thread::get_id()));
 }
 
 
@@ -114,28 +115,6 @@ void cCSLock::Unlock(void)
 	ASSERT(m_IsLocked);
 	m_IsLocked = false;
 	m_CS->Unlock();
-}
-
-
-
-
-
-////////////////////////////////////////////////////////////////////////////////
-// cCSUnlock:
-
-cCSUnlock::cCSUnlock(cCSLock & a_Lock) :
-	m_Lock(a_Lock)
-{
-	m_Lock.Unlock();
-}
-
-
-
-
-
-cCSUnlock::~cCSUnlock()
-{
-	m_Lock.Lock();
 }
 
 

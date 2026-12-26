@@ -109,6 +109,13 @@ public:  // tolua_export
 	Called by both cWorld::Tick() and ServerTick(). */
 	void ProcessProtocolIn(void);
 
+	/** Returns true if ownership of this client has been handed off to a cWorld (or destroyed). */
+	bool IsInWorld(void) const { return (m_State.load() >= csDownloadingWorld); }
+
+	/** Marks that unread packets remain buffered inside m_Protocol and should be processed
+	on the next ProcessProtocolIn() call even if m_IncomingData is empty. */
+	void MarkHasPendingIncomingData(void) { m_HasPendingIncomingData.store(true); }
+
 	/** Flushes all buffered outgoing data to the network. */
 	void ProcessProtocolOut();
 
@@ -248,8 +255,11 @@ public:  // tolua_export
 	void SendWindowOpen                 (const cWindow & a_Window);
 	void SendWindowProperty             (const cWindow & a_Window, size_t a_Property, short a_Value);
 
-	const AString & GetUsername(void) const;  // tolua_export
+	AString GetUsername(void) const;  // tolua_export
 	void SetUsername(AString && a_Username);
+
+	/** Thread-safe check whether this client's username equals a_Username. */
+	bool HasUsername(const AString & a_Username) const;
 
 	// tolua_begin
 
@@ -444,30 +454,37 @@ private:
 
 	AString m_IPString;
 
-	AString m_Username;
+	AString m_Username TSA_GUARDED_BY(m_CSState);
 	AString m_Password;
 	Json::Value m_Properties;
 
 	cCriticalSection                                   m_CSChunkLists;
-	std::unordered_set<cChunkCoords, cChunkCoordsHash> m_LoadedChunks;  // Chunks that the player belongs to
-	std::unordered_set<cChunkCoords, cChunkCoordsHash> m_ChunksToSend;  // Chunks that need to be sent to the player (queued because they weren't generated yet or there's not enough time to send them)
-	cChunkCoordsList                                   m_SentChunks;    // Chunks that are currently sent to the client
+	std::unordered_set<cChunkCoords, cChunkCoordsHash> m_LoadedChunks TSA_GUARDED_BY(m_CSChunkLists);  // Chunks that the player belongs to
+	std::unordered_set<cChunkCoords, cChunkCoordsHash> m_ChunksToSend TSA_GUARDED_BY(m_CSChunkLists);  // Chunks that need to be sent to the player (queued because they weren't generated yet or there's not enough time to send them)
+	cChunkCoordsList                                   m_SentChunks TSA_GUARDED_BY(m_CSChunkLists);    // Chunks that are currently sent to the client
 
 	cMultiVersionProtocol m_Protocol;
+
+	/** Serializes ProcessProtocolIn() across the Server -> World ownership handoff.
+	Always acquired before m_CSIncomingData, m_CSState, and m_CSOutgoingData. */
+	cCriticalSection m_CSProtocolIn TSA_ACQUIRED_BEFORE(m_CSIncomingData, m_CSState, m_CSOutgoingData);
 
 	/** Protects m_IncomingData against multithreaded access. */
 	cCriticalSection m_CSIncomingData;
 
 	/** Queue for the incoming data received on the link until it is processed in ProcessProtocolIn().
 	Protected by m_CSIncomingData. */
-	ContiguousByteBuffer m_IncomingData;
+	ContiguousByteBuffer m_IncomingData TSA_GUARDED_BY(m_CSIncomingData);
+
+	/** True when packets remain buffered inside m_Protocol after a Server -> World handoff. */
+	std::atomic<bool> m_HasPendingIncomingData;
 
 	/** Protects m_OutgoingData against multithreaded access. */
 	cCriticalSection m_CSOutgoingData;
 
 	/** Buffer for storing outgoing data from any thread; will get sent in ProcessProtocolOut() at the end of each tick.
 	Protected by m_CSOutgoingData. */
-	ContiguousByteBuffer m_OutgoingData;
+	ContiguousByteBuffer m_OutgoingData TSA_GUARDED_BY(m_CSOutgoingData);
 
 	/** A pointer to a World-owned player object, created in FinishAuthenticate when authentication succeeds.
 	The player should only be accessed from the tick thread of the World that owns him.
@@ -485,7 +502,7 @@ private:
 
 	bool m_ProxyConnection;  ///< True if player connected from a proxy (Bungee / Velocity)
 
-	bool m_HasSentDC;  ///< True if a Disconnect packet has been sent in either direction
+	std::atomic<bool> m_HasSentDC;  ///< True if a Disconnect packet has been sent in either direction
 
 	// Chunk position when the last StreamChunks() was called; used to avoid re-streaming while in the same chunk
 	int m_LastStreamedChunkX;
@@ -525,7 +542,7 @@ private:
 	} ;
 
 	/* Mutex protecting m_State from concurrent writes. */
-	cCriticalSection m_CSState;
+	mutable cCriticalSection m_CSState;
 
 	/** The current (networking) state of the client.
 	Protected from concurrent writes by m_CSState; but may be read by other threads concurrently.
@@ -533,6 +550,9 @@ private:
 	However, if it only uses m_State for a quick bail out, or it doesn't break if the client disconnects in the middle of it,
 	it may just read m_State without locking m_CSState. */
 	std::atomic<eState> m_State;
+
+	/** Set to true once m_Username is finalized and the client transitions to csDownloadingWorld. */
+	std::atomic<bool> m_HasAuthenticated{ false };
 
 	/** Number of explosions sent this tick */
 	int m_NumExplosionsThisTick;

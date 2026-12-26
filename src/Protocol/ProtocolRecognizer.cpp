@@ -39,7 +39,9 @@ struct TriedToJoinWithUnsupportedProtocolException : public std::runtime_error
 
 cMultiVersionProtocol::cMultiVersionProtocol() :
 	m_Buffer(32 KiB),
-	m_WaitingForData(true)
+	m_WaitingForData(true),
+	m_HasReceivedStatusRequest(false),
+	m_HasReceivedStatusPing(false)
 {
 }
 
@@ -103,19 +105,24 @@ void cMultiVersionProtocol::HandleIncomingDataInRecognitionStage(cClientHandle &
 	// Unlengthed protocol, ...
 
 	// Lengthed protocol, try if it has the entire initial handshake packet:
-	if (
-		UInt32 PacketLen;
-
-		// If not enough bytes for the packet length, keep waiting
-		!m_Buffer.ReadVarInt(PacketLen) ||
-
-		// If not enough bytes for the packet, keep waiting
-		// (More of a sanity check to make sure no one tries anything funny, since ReadXXX can wait for data themselves)
-		!m_Buffer.CanReadBytes(PacketLen)
-	)
 	{
-		m_Buffer.ResetRead();
-		return;
+		UInt32 PacketLen;
+		const size_t AvailBeforeLen = m_Buffer.GetReadableSpace();
+		if (!m_Buffer.ReadVarInt(PacketLen))
+		{
+			m_Buffer.ResetRead();
+			if (AvailBeforeLen >= 5)
+			{
+				a_Client.Kick("Malformed handshake packet length VarInt");
+				a_Client.Destroy();
+			}
+			return;
+		}
+		if (!m_Buffer.CanReadBytes(PacketLen))
+		{
+			m_Buffer.ResetRead();
+			return;
+		}
 	}
 
 	/* Figure out the client's version.
@@ -123,9 +130,17 @@ void cMultiVersionProtocol::HandleIncomingDataInRecognitionStage(cClientHandle &
 	2. m_Protocol == nullptr: the protocol is unsupported, handling is a special case done by ourselves
 	3. Exception: the data sent were garbage, the client handle deals with it by disconnecting */
 	m_Protocol = TryRecognizeLengthedProtocol(a_Client);
+	m_ActiveProtocol.store(m_Protocol.get(), std::memory_order_release);
 
 	// Version recognised. Cause HandleIncomingData to stop calling us to handle data:
 	m_WaitingForData = false;
+
+	// If the protocol constructor rejected or kicked the client (e.g. invalid BungeeCord UUID),
+	// do not process any pipelined packets such as LoginStart:
+	if (a_Client.IsDestroyed())
+	{
+		return;
+	}
 
 	// Explicitly process any remaining data (already written to m_Buffer) with the new handler:
 	{
@@ -177,6 +192,11 @@ void cMultiVersionProtocol::HandleIncomingDataInOldPingResponseStage(cClientHand
 		}
 
 		m_Buffer.CommitRead();
+
+		if (a_Client.IsDestroyed())
+		{
+			break;
+		}
 	}
 }
 
@@ -211,9 +231,9 @@ void cMultiVersionProtocol::HandleOutgoingData(ContiguousByteBuffer & a_Data)
 	// Normally only the protocol sends data, so outgoing data are only present when m_Protocol != nullptr.
 	// However, for unrecognised protocols we send data too, and that's when m_Protocol == nullptr. Check to avoid crashing (GH #5260).
 
-	if (m_Protocol != nullptr)
+	if (auto * Proto = m_ActiveProtocol.load(std::memory_order_acquire); Proto != nullptr)
 	{
-		m_Protocol->DataPrepared(a_Data);
+		Proto->DataPrepared(a_Data);
 	}
 }
 
@@ -223,9 +243,9 @@ void cMultiVersionProtocol::HandleOutgoingData(ContiguousByteBuffer & a_Data)
 
 void cMultiVersionProtocol::SendDisconnect(cClientHandle & a_Client, const AString & a_Reason)
 {
-	if (m_Protocol != nullptr)
+	if (auto * Proto = m_ActiveProtocol.load(std::memory_order_acquire); Proto != nullptr)
 	{
-		m_Protocol->SendDisconnect(a_Reason);
+		Proto->SendDisconnect(a_Reason);
 		return;
 	}
 
@@ -312,7 +332,6 @@ std::unique_ptr<cProtocol> cMultiVersionProtocol::TryRecognizeLengthedProtocol(c
 		{
 			case 1:  return cProtocol::State::Status;
 			case 2:  return cProtocol::State::Login;
-			case 3:  return cProtocol::State::Game;
 			default: throw TriedToJoinWithUnsupportedProtocolException("Your client isn't supported.\nTry connecting with Minecraft " MCS_CLIENT_VERSIONS);
 		}
 	}();
@@ -413,6 +432,13 @@ UInt32 cMultiVersionProtocol::GetPacketID(cProtocol::ePacketType a_PacketType)
 
 void cMultiVersionProtocol::HandlePacketStatusRequest(cClientHandle & a_Client)
 {
+	if (m_HasReceivedStatusRequest)
+	{
+		a_Client.Destroy();
+		return;
+	}
+	m_HasReceivedStatusRequest = true;
+
 	cServer * Server = cRoot::Get()->GetServer();
 	AString ServerDescription = Server->GetDescription();
 	auto NumPlayers = static_cast<signed>(Server->GetNumPlayers());
@@ -459,6 +485,13 @@ void cMultiVersionProtocol::HandlePacketStatusRequest(cClientHandle & a_Client)
 
 void cMultiVersionProtocol::HandlePacketStatusPing(cClientHandle & a_Client)
 {
+	if (m_HasReceivedStatusPing)
+	{
+		a_Client.Destroy();
+		return;
+	}
+	m_HasReceivedStatusPing = true;
+
 	Int64 Timestamp;
 	if (!m_Buffer.ReadBEInt64(Timestamp))
 	{

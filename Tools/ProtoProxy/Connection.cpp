@@ -233,7 +233,10 @@ cConnection::cConnection(SOCKET a_ClientSocket, cServer & a_Server) :
 
 cConnection::~cConnection()
 {
-	fclose(m_LogFile);
+	if (m_LogFile != nullptr)
+	{
+		fclose(m_LogFile);
+	}
 }
 
 
@@ -289,6 +292,10 @@ void cConnection::vLog(const char * a_Format, fmt::printf_args a_ArgList)
 {
 	// Log to file:
 	cCSLock Lock(m_CSLog);
+	if (m_LogFile == nullptr)
+	{
+		return;
+	}
 	fmt::fprintf(m_LogFile, "[%5.3f] ", GetRelativeTime());
 	fmt::vfprintf(m_LogFile, a_Format, a_ArgList);
 	fmt::fprintf(m_LogFile, "\n");
@@ -306,11 +313,14 @@ void cConnection::vLog(const char * a_Format, fmt::printf_args a_ArgList)
 
 void cConnection::vDataLog(const void * a_Data, size_t a_Size, const char * a_Format, fmt::printf_args a_ArgList)
 {
-	AString Hex;
-	CreateHexDump(Hex, a_Data, a_Size, 16);
-
 	// Log to file:
 	cCSLock Lock(m_CSLog);
+	if (m_LogFile == nullptr)
+	{
+		return;
+	}
+	AString Hex;
+	CreateHexDump(Hex, a_Data, a_Size, 16);
 	fmt::fprintf(m_LogFile, "[%5.3f] ", GetRelativeTime());
 	fmt::vfprintf(m_LogFile, a_Format, a_ArgList);
 	fmt::fprintf(m_LogFile, "\n%s\n", Hex);
@@ -325,7 +335,11 @@ void cConnection::vDataLog(const void * a_Data, size_t a_Size, const char * a_Fo
 
 void cConnection::LogFlush(void)
 {
-	fflush(m_LogFile);
+	cCSLock Lock(m_CSLog);
+	if (m_LogFile != nullptr)
+	{
+		fflush(m_LogFile);
+	}
 }
 
 

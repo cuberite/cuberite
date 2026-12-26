@@ -199,13 +199,16 @@ void cMinecart::HandlePhysics(std::chrono::milliseconds a_Dt, cChunk & a_Chunk)
 	if (!IsBlockRail(InsideType))
 	{
 		// When a descending minecart hits a flat rail, it goes through the ground; check for this
-		chunk->GetBlockTypeMeta(relPos.addedY(1), InsideType, InsideMeta);
+		if (cChunkDef::IsValidHeight(relPos.addedY(1)))
+		{
+			chunk->GetBlockTypeMeta(relPos.addedY(1), InsideType, InsideMeta);
+		}
 		if (IsBlockRail(InsideType))
 		{
 			// Push cart upwards
 			AddPosY(1);
 		}
-		else
+		else if (cChunkDef::IsValidHeight(relPos.addedY(-1)))
 		{
 			// When a minecart gets to a descending rail, it should go down.
 			chunk->GetBlockTypeMeta(relPos.addedY(-1), InsideType, InsideMeta);

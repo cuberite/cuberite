@@ -42,6 +42,13 @@ cSslHTTPServerConnection::~cSslHTTPServerConnection()
 
 void cSslHTTPServerConnection::OnReceivedData(const char * a_Data, size_t a_Size)
 {
+	// Keep m_Link (and thus this connection via m_Link->m_Callbacks) alive while parsing:
+	auto LinkKeepAlive = m_Link;
+	if (LinkKeepAlive == nullptr)
+	{
+		return;
+	}
+
 	// Process the received data:
 	const char * Data = a_Data;
 	size_t Size = a_Size;
@@ -62,8 +69,12 @@ void cSslHTTPServerConnection::OnReceivedData(const char * a_Data, size_t a_Size
 		if (NumRead > 0)
 		{
 			Super::OnReceivedData(Buffer, static_cast<size_t>(NumRead));
-			// The link may have closed while processing the data, bail out:
-			return;
+			if (m_Link == nullptr)
+			{
+				// The link was closed while processing the data, bail out:
+				return;
+			}
+			continue;
 		}
 		else if (NumRead == MBEDTLS_ERR_SSL_WANT_READ)
 		{
@@ -85,10 +96,21 @@ void cSslHTTPServerConnection::OnReceivedData(const char * a_Data, size_t a_Size
 
 void cSslHTTPServerConnection::SendData(const void * a_Data, size_t a_Size)
 {
+	auto LinkKeepAlive = m_Link;
+	if (LinkKeepAlive == nullptr)
+	{
+		return;
+	}
+
 	const char * OutgoingData = static_cast<const char *>(a_Data);
 	size_t pos = 0;
 	for (;;)
 	{
+		if (m_Link == nullptr)
+		{
+			return;
+		}
+
 		// Write as many bytes from our buffer to SSL's encryption as possible:
 		int NumWritten = 0;
 		if (pos < a_Size)
@@ -105,7 +127,10 @@ void cSslHTTPServerConnection::SendData(const void * a_Data, size_t a_Size)
 		size_t NumBytes = m_Ssl.ReadOutgoing(Buffer, sizeof(Buffer));
 		if (NumBytes > 0)
 		{
-			m_Link->Send(Buffer, NumBytes);
+			if (!m_Link->Send(Buffer, NumBytes))
+			{
+				return;
+			}
 		}
 
 		// If both failed, bail out:

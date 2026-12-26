@@ -9,7 +9,7 @@ function(group_sources)
 		expat
 		fmt
 		jsoncpp_static
-		libdeflate
+		libdeflate_static
 		lualib
 		luaexpat
 		mbedcrypto

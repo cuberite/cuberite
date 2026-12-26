@@ -98,6 +98,15 @@ protected:
 	Filled while parsing headers, used when headers are finished. */
 	size_t m_ContentLength;
 
+	/** True if a Content-Length header has already been seen on this message. */
+	bool m_HasContentLength;
+
+	/** True if a Transfer-Encoding header has already been seen on this message. */
+	bool m_HasTransferEncoding;
+
+	/** Count of headers parsed on this message (capped to prevent header flood DoS). */
+	size_t m_NumHeaders;
+
 
 	/** Parses the first line out of m_Buffer.
 	Removes the first line from m_Buffer, if appropriate.

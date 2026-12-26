@@ -150,16 +150,16 @@ Vector3f cFluidSimulator::GetFlowingDirection(Vector3i a_Pos)
 
 	auto BlockMeta = m_World.GetBlockMeta(a_Pos);
 	NIBBLETYPE CentralPoint = HeightFromMeta(BlockMeta);
-	NIBBLETYPE LevelPoint[4];
+	NIBBLETYPE LevelPoint[4] = {};
 
-	// blocks around the checking pos
+	// blocks around the checking pos (+X, +Z, -X, -Z):
 	std::array<Vector3i, 4> Offsets
 	{
 		{
-			{ 1, 0, 0 },
-			{ 0, 0, 1 },
-			{ 1, 0, 0 },
-			{ 0, 0, 1 }
+			{  1, 0,  0 },
+			{  0, 0,  1 },
+			{ -1, 0,  0 },
+			{  0, 0, -1 }
 		}
 	};
 
@@ -167,7 +167,7 @@ Vector3f cFluidSimulator::GetFlowingDirection(Vector3i a_Pos)
 	{
 		if (IsAllowedBlock(m_World.GetBlock(a_Pos + Offsets[i])))
 		{
-			LevelPoint[i] = HeightFromMeta(m_World.GetBlockMeta(Offsets[i]));
+			LevelPoint[i] = HeightFromMeta(m_World.GetBlockMeta(a_Pos + Offsets[i]));
 		}
 		else
 		{

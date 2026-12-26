@@ -46,6 +46,22 @@ private:
 	/** True if the Forge handshake is in an errored state. */
 	bool m_Errored;
 
+	/** True once the Forge handshake has completed (ClientPhase::COMPLETE processed). */
+	bool m_IsComplete;
+
+	/** Enforces strict Forge handshake phase progression so clients cannot skip ModList / CallHookLoginForge. */
+	enum class eExpectedPhase
+	{
+		ClientHello,
+		ModList,
+		AckWaitingServerData,
+		AckWaitingServerComplete,
+		AckPendingComplete,
+		AckComplete,
+		Done,
+	};
+	eExpectedPhase m_ExpectedPhase;
+
 	void HandleClientHello(cClientHandle & a_Client, ContiguousByteBufferView a_Data);
 	void HandleModList(cClientHandle & a_Client, ContiguousByteBufferView a_Data);
 	void HandleHandshakeAck(cClientHandle & a_Client, ContiguousByteBufferView a_Data);

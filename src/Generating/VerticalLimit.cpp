@@ -119,7 +119,7 @@ public:
 	{
 		ASSERT(m_TerrainHeightGen != nullptr);
 		auto terrainHeight = m_TerrainHeightGen->GetHeightAt(a_BlockX, a_BlockZ);
-		int compareHeight = a_Height - terrainHeight;
+		Int64 compareHeight = static_cast<Int64>(a_Height) - static_cast<Int64>(terrainHeight);
 		return (
 			(compareHeight >= m_MinBlocksAbove) &&  // Above the minimum
 			(compareHeight <= m_MaxBlocksAbove)     // and below the maximum
@@ -166,7 +166,7 @@ public:
 	{
 		ASSERT(m_TerrainHeightGen != nullptr);
 		int terrainHeight = m_TerrainHeightGen->GetHeightAt(a_BlockX, a_BlockZ);
-		int compareHeight = a_Height - std::max(terrainHeight, m_SeaLevel);
+		Int64 compareHeight = static_cast<Int64>(a_Height) - static_cast<Int64>(std::max(terrainHeight, m_SeaLevel));
 		return (
 			(compareHeight >= m_MinBlocksAbove) &&  // Above the minimum
 			(compareHeight <= m_MaxBlocksAbove)     // and below the maximum
@@ -250,7 +250,7 @@ public:
 	virtual bool CanBeAtHeight(int a_BlockX, int a_BlockZ, int a_Height) override
 	{
 		auto terrainHeight = m_TerrainHeightGen->GetHeightAt(a_BlockX, a_BlockZ);
-		auto compareHeight = terrainHeight - a_Height;
+		Int64 compareHeight = static_cast<Int64>(terrainHeight) - static_cast<Int64>(a_Height);
 		return (
 			(compareHeight >= m_MinBlocksBelow) &&
 			(compareHeight <= m_MaxBlocksBelow)
@@ -296,7 +296,7 @@ public:
 	virtual bool CanBeAtHeight(int a_BlockX, int a_BlockZ, int a_Height) override
 	{
 		int terrainHeight = m_TerrainHeightGen->GetHeightAt(a_BlockX, a_BlockZ);
-		auto compareHeight = std::max(terrainHeight, m_SeaLevel) - a_Height;
+		Int64 compareHeight = static_cast<Int64>(std::max(terrainHeight, m_SeaLevel)) - static_cast<Int64>(a_Height);
 		return (
 			(compareHeight >= m_MinBlocksBelow) &&
 			(compareHeight <= m_MaxBlocksBelow)

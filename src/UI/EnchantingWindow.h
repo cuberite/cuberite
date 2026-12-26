@@ -43,6 +43,6 @@ public:
 
 protected:
 
-	std::array<short, 3> m_PropertyValue;
+	std::array<short, 3> m_PropertyValue{};
 	Vector3i m_BlockPos;
 };

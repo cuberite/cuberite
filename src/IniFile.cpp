@@ -65,7 +65,7 @@ bool cIniFile::ReadFile(const AString & a_FileName, bool a_AllowExampleRedirect)
 	if (f.fail())
 	{
 		f.clear();
-		if (a_AllowExampleRedirect)
+		if (a_AllowExampleRedirect && (a_FileName.length() >= 4))
 		{
 			// Retry with the .example.ini file instead of .ini:
 			AString ExPath(a_FileName.substr(0, a_FileName.length() - 4));
@@ -117,9 +117,8 @@ bool cIniFile::ReadFile(const AString & a_FileName, bool a_AllowExampleRedirect)
 
 		// Check that the user hasn't opened a binary file by checking the first
 		// character of each line!
-		if (!isprint(line[0]))
+		if (!isprint(static_cast<unsigned char>(line[0])))
 		{
-			printf("%s: Binary-check failed on char %d\n", __FUNCTION__, line[0]);
 			f.close();
 			return false;
 		}
@@ -259,7 +258,7 @@ int cIniFile::FindKey(const AString & a_KeyName) const
 
 int cIniFile::FindValue(const int keyID, const AString & a_ValueName) const
 {
-	if (!m_Keys.size() || (keyID >= static_cast<int>(m_Keys.size())))
+	if ((keyID < 0) || (keyID >= static_cast<int>(m_Keys.size())))
 	{
 		return noID;
 	}
@@ -292,7 +291,7 @@ int cIniFile::AddKeyName(const AString & keyname)
 
 AString cIniFile::GetKeyName(const int keyID) const
 {
-	if (keyID < static_cast<int>(m_Names.size()))
+	if ((keyID >= 0) && (keyID < static_cast<int>(m_Names.size())))
 	{
 		return m_Names[static_cast<size_t>(keyID)];
 	}
@@ -308,7 +307,7 @@ AString cIniFile::GetKeyName(const int keyID) const
 
 int cIniFile::GetNumValues(const int keyID) const
 {
-	if (keyID < static_cast<int>(m_Keys.size()))
+	if ((keyID >= 0) && (keyID < static_cast<int>(m_Keys.size())))
 	{
 		return static_cast<int>(m_Keys[static_cast<size_t>(keyID)].m_Names.size());
 	}
@@ -335,7 +334,7 @@ int cIniFile::GetNumValues(const AString & keyname) const
 
 AString cIniFile::GetValueName(const int keyID, const int valueID) const
 {
-	if ((keyID < static_cast<int>(m_Keys.size())) && (valueID < static_cast<int>(m_Keys[static_cast<size_t>(keyID)].m_Names.size())))
+	if ((keyID >= 0) && (valueID >= 0) && (keyID < static_cast<int>(m_Keys.size())) && (valueID < static_cast<int>(m_Keys[static_cast<size_t>(keyID)].m_Names.size())))
 	{
 		return m_Keys[static_cast<size_t>(keyID)].m_Names[static_cast<size_t>(valueID)];
 	}
@@ -471,7 +470,7 @@ bool cIniFile::SetValueF(const AString & a_KeyName, const AString & a_ValueName,
 
 AString cIniFile::GetValue(const int keyID, const int valueID, const AString & defValue) const
 {
-	if ((keyID < static_cast<int>(m_Keys.size())) && (valueID < static_cast<int>(m_Keys[static_cast<size_t>(keyID)].m_Names.size())))
+	if ((keyID >= 0) && (valueID >= 0) && (keyID < static_cast<int>(m_Keys.size())) && (valueID < static_cast<int>(m_Keys[static_cast<size_t>(keyID)].m_Names.size())))
 	{
 		return m_Keys[static_cast<size_t>(keyID)].m_Values[static_cast<size_t>(valueID)];
 	}
@@ -585,7 +584,7 @@ Int64 cIniFile::GetValueSetI(const AString & keyname, const AString & valuename,
 
 bool cIniFile::DeleteValueByID(const int keyID, const int valueID)
 {
-	if ((keyID < static_cast<int>(m_Keys.size())) && (valueID < static_cast<int>(m_Keys[static_cast<size_t>(keyID)].m_Names.size())))
+	if ((keyID >= 0) && (valueID >= 0) && (keyID < static_cast<int>(m_Keys.size())) && (valueID < static_cast<int>(m_Keys[static_cast<size_t>(keyID)].m_Names.size())))
 	{
 		// This looks strange, but is neccessary.
 		vector<AString>::iterator npos = m_Keys[static_cast<size_t>(keyID)].m_Names.begin() + valueID;
@@ -683,7 +682,7 @@ void cIniFile::AddHeaderComment(const AString & comment)
 
 AString cIniFile::GetHeaderComment(const int commentID) const
 {
-	if (commentID < static_cast<int>(m_Comments.size()))
+	if ((commentID >= 0) && (commentID < static_cast<int>(m_Comments.size())))
 	{
 		return m_Comments[static_cast<size_t>(commentID)];
 	}
@@ -696,7 +695,7 @@ AString cIniFile::GetHeaderComment(const int commentID) const
 
 bool cIniFile::DeleteHeaderComment(int commentID)
 {
-	if (commentID < static_cast<int>(m_Comments.size()))
+	if ((commentID >= 0) && (commentID < static_cast<int>(m_Comments.size())))
 	{
 		vector<AString>::iterator cpos = m_Comments.begin() + commentID;
 		m_Comments.erase(cpos, cpos + 1);
@@ -711,7 +710,7 @@ bool cIniFile::DeleteHeaderComment(int commentID)
 
 int cIniFile::GetNumKeyComments(const int keyID) const
 {
-	if (keyID < static_cast<int>(m_Keys.size()))
+	if ((keyID >= 0) && (keyID < static_cast<int>(m_Keys.size())))
 	{
 		return static_cast<int>(m_Keys[static_cast<size_t>(keyID)].m_Comments.size());
 	}
@@ -738,7 +737,7 @@ int cIniFile::GetNumKeyComments(const AString & keyname) const
 
 bool cIniFile::AddKeyComment(const int keyID, const AString & comment)
 {
-	if (keyID < static_cast<int>(m_Keys.size()))
+	if ((keyID >= 0) && (keyID < static_cast<int>(m_Keys.size())))
 	{
 		m_Keys[static_cast<size_t>(keyID)].m_Comments.resize(m_Keys[static_cast<size_t>(keyID)].m_Comments.size() + 1, comment);
 		return true;
@@ -766,7 +765,7 @@ bool cIniFile::AddKeyComment(const AString & keyname, const AString & comment)
 
 AString cIniFile::GetKeyComment(const int keyID, const int commentID) const
 {
-	if ((keyID < static_cast<int>(m_Keys.size())) && (commentID < static_cast<int>(m_Keys[static_cast<size_t>(keyID)].m_Comments.size())))
+	if ((keyID >= 0) && (commentID >= 0) && (keyID < static_cast<int>(m_Keys.size())) && (commentID < static_cast<int>(m_Keys[static_cast<size_t>(keyID)].m_Comments.size())))
 	{
 		return m_Keys[static_cast<size_t>(keyID)].m_Comments[static_cast<size_t>(commentID)];
 	}
@@ -793,7 +792,7 @@ AString cIniFile::GetKeyComment(const AString & keyname, const int commentID) co
 
 bool cIniFile::DeleteKeyComment(const int keyID, const int commentID)
 {
-	if ((keyID < static_cast<int>(m_Keys.size())) && (commentID < static_cast<int>(m_Keys[static_cast<size_t>(keyID)].m_Comments.size())))
+	if ((keyID >= 0) && (commentID >= 0) && (keyID < static_cast<int>(m_Keys.size())) && (commentID < static_cast<int>(m_Keys[static_cast<size_t>(keyID)].m_Comments.size())))
 	{
 		vector<AString>::iterator cpos = m_Keys[static_cast<size_t>(keyID)].m_Comments.begin() + commentID;
 		m_Keys[static_cast<size_t>(keyID)].m_Comments.erase(cpos, cpos + 1);
@@ -822,7 +821,7 @@ bool cIniFile::DeleteKeyComment(const AString & keyname, const int commentID)
 
 bool cIniFile::DeleteKeyComments(const int keyID)
 {
-	if (keyID < static_cast<int>(m_Keys.size()))
+	if ((keyID >= 0) && (keyID < static_cast<int>(m_Keys.size())))
 	{
 		m_Keys[static_cast<size_t>(keyID)].m_Comments.clear();
 		return true;
@@ -858,7 +857,7 @@ AString cIniFile::CheckCase(const AString & s) const
 	size_t len = res.length();
 	for (size_t i = 0; i < len; i++)
 	{
-		res[i] = static_cast<char>(tolower(res[i]));
+		res[i] = static_cast<char>(tolower(static_cast<unsigned char>(res[i])));
 	}
 	return res;
 }

@@ -24,13 +24,42 @@ function(build_dependencies)
 	set(BUILD_SHARED_LIBS OFF CACHE BOOL "Build jsoncpp_lib as a shared library.")
 	set(BUILD_OBJECT_LIBS OFF CACHE BOOL "Build jsoncpp_lib as a object library.")
 
+	# Set options for expat:
+	set(EXPAT_SHARED_LIBS      OFF CACHE BOOL "Build a shared expat library")
+	set(EXPAT_MSVC_STATIC_CRT  ON  CACHE BOOL "Use /MT flag (static CRT) when compiling in MSVC")
+	set(EXPAT_BUILD_DOCS       OFF CACHE BOOL "Build man page for xmlwf")
+	set(EXPAT_BUILD_EXAMPLES   OFF CACHE BOOL "Build the examples for expat library")
+	set(EXPAT_BUILD_TESTS      OFF CACHE BOOL "Build the tests for expat library")
+	set(EXPAT_BUILD_TOOLS      OFF CACHE BOOL "Build the xmlwf tool for expat library")
+	set(EXPAT_BUILD_PKGCONFIG  OFF CACHE BOOL "Build pkg-config file")
+	set(EXPAT_ENABLE_INSTALL   OFF CACHE BOOL "Install expat files in cmake install target")
+
+	# Set options for libdeflate:
+	set(LIBDEFLATE_BUILD_STATIC_LIB ON  CACHE BOOL "Build libdeflate static library")
+	set(LIBDEFLATE_BUILD_SHARED_LIB OFF CACHE BOOL "Build libdeflate shared library")
+	set(LIBDEFLATE_BUILD_GZIP       OFF CACHE BOOL "Build libdeflate-gzip program")
+	set(LIBDEFLATE_BUILD_TESTS      OFF CACHE BOOL "Build libdeflate test programs")
+	set(LIBDEFLATE_USE_SHARED_LIB   OFF CACHE BOOL "Use shared libdeflate")
+	set(LIBDEFLATE_INSTALL          OFF CACHE BOOL "Install libdeflate")
+
 	# Set options for mbedtls:
 	set(ENABLE_PROGRAMS OFF CACHE BOOL "Build mbed TLS programs.")
 	set(ENABLE_TESTING OFF CACHE BOOL "Build mbed TLS tests.")
+	set(MBEDTLS_FATAL_WARNINGS OFF CACHE BOOL "Compiler warnings treated as errors")
+	set(MBEDTLS_USER_CONFIG_FILE "${PROJECT_SOURCE_DIR}/CMake/mbedtls_user_config.h" CACHE FILEPATH "Mbed TLS user config file")
+	if (UNIX)
+		set(LINK_WITH_PTHREAD ON CACHE BOOL "Explicitly link mbedTLS against pthread when MBEDTLS_THREADING_PTHREAD is enabled" FORCE)
+	endif()
 
-	# Enumerate all submodule libraries
-	# SQLiteCpp needs to be included before sqlite so the lsqlite target is available:
-	set(DEPENDENCIES expat fmt jsoncpp libdeflate libevent lua luaexpat mbedtls SQLiteCpp sqlite tolua++)
+	# Add expat from upstream layout (lib/expat/expat/CMakeLists.txt):
+	if (NOT EXISTS "${PROJECT_SOURCE_DIR}/lib/expat/expat/CMakeLists.txt")
+		message(FATAL_ERROR "expat is missing in folder lib/expat/expat. Have you initialized and updated the submodules / downloaded the extra libraries?")
+	endif()
+	add_subdirectory("lib/expat/expat" EXCLUDE_FROM_ALL)
+
+	# Enumerate remaining submodule libraries
+	# SQLiteCpp provides the bundled sqlite3 target that lib/sqlite (lsqlite3) links against:
+	set(DEPENDENCIES fmt jsoncpp libdeflate libevent lua luaexpat mbedtls SQLiteCpp sqlite tolua++)
 	foreach(DEPENDENCY ${DEPENDENCIES})
 		# Check that the libraries are present:
 		if (NOT EXISTS "${PROJECT_SOURCE_DIR}/lib/${DEPENDENCY}/CMakeLists.txt")
@@ -42,6 +71,17 @@ function(build_dependencies)
 		# (mbedTLS also has test and example programs in their CMakeLists.txt, we don't want those):
 		add_subdirectory("lib/${DEPENDENCY}" EXCLUDE_FROM_ALL)
 	endforeach()
+
+	# Upstream libdeflate names the static target libdeflate_static; alias it for existing targets:
+	if (TARGET libdeflate_static AND NOT TARGET libdeflate)
+		add_library(libdeflate ALIAS libdeflate_static)
+	endif()
+
+	# Upstream SQLiteCpp's bundled sqlite3 needs threads and dlopen on POSIX:
+	if (TARGET sqlite3 AND NOT WIN32)
+		find_package(Threads REQUIRED)
+		target_link_libraries(sqlite3 PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
+	endif()
 
 	if (WIN32)
 		add_subdirectory(lib/luaproxy)

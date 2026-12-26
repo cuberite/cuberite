@@ -94,6 +94,9 @@ public:
 
 	// tolua_end
 
+	/** Adds a_Delta and returns the new score without broadcasting (caller broadcasts outside lock). */
+	Score AddScoreWithoutBroadcast(const AString & a_Name, Score a_Delta);
+
 	/** Send this objective to the specified client */
 	void SendTo(cClientHandle & a_Client);
 
@@ -280,15 +283,15 @@ private:
 	typedef std::map<AString, cTeam>      cTeamMap;
 
 	// TODO 2014-01-19 xdot: Potential optimization - Sort objectives based on type
-	cCriticalSection m_CSObjectives;
-	cObjectiveMap m_Objectives;
+	mutable cCriticalSection m_CSObjectives;
+	cObjectiveMap m_Objectives TSA_GUARDED_BY(m_CSObjectives);
 
-	cCriticalSection m_CSTeams;
-	cTeamMap m_Teams;
+	mutable cCriticalSection m_CSTeams;
+	cTeamMap m_Teams TSA_GUARDED_BY(m_CSTeams);
 
 	cWorld * m_World;
 
-	cObjective * m_Display[dsCount];
+	cObjective * m_Display[dsCount] TSA_GUARDED_BY(m_CSObjectives);
 
 	friend class cScoreboardSerializer;
 

@@ -64,4 +64,5 @@
 	url = https://github.com/grafi-tt/lunajson.git
 [submodule "lib/libdeflate"]
 	path = lib/libdeflate
-	url = https://github.com/cuberite/libdeflate
+	url = https://github.com/cuberite/libdeflate.git
+	ignore = dirty
